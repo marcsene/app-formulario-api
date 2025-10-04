@@ -1,0 +1,88 @@
+/* Fondo amarillo */
+.login-container {
+  background-color: #F7B31C;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Header con logos */
+.login-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  padding: 20px;
+}
+
+.logo-duoc {
+  height: 40px;
+}
+
+.logo-coevia {
+  height: 40px;
+}
+
+/* Caja blanca */
+.login-box {
+  background: white;
+  padding: 30px;
+  border-radius: 10px;
+  width: 400px;
+  margin-top: 20px;
+}
+
+.login-box h2 {
+  margin-bottom: 10px;
+}
+
+.login-box a {
+  color: #0077cc;
+  text-decoration: none;
+}
+
+/* Selector de perfil */
+.perfil-selector {
+  margin: 20px 0;
+}
+
+.perfil-buttons button {
+  margin: 0 5px;
+  padding: 5px 15px;
+  border-radius: 20px;
+  border: none;
+  background: #ddd;
+  cursor: pointer;
+}
+
+.perfil-buttons button.active {
+  background: #002244;
+  color: white;
+}
+
+/* Inputs */
+.form-group input {
+  width: 100%;
+  margin-bottom: 15px;
+  padding: 10px;
+  border: none;
+  border-bottom: 2px solid #333;
+  outline: none;
+}
+
+/* Olvidé mi contraseña */
+.forgot {
+  font-size: 0.9rem;
+  margin-bottom: 15px;
+}
+
+/* Botón ingresar */
+.login-btn {
+  width: 100%;
+  padding: 12px;
+  background: #002244;
+  color: white;
+  border: none;
+  border-radius: 20px;
+  cursor: pointer;
+}

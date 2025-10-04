@@ -1,21 +1,21 @@
+import React from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import LoginPage from "./pages/LoginPage";
-import TeacherPanel from "./pages/TeacherPanel";
 import StudentPanel from "./pages/StudentPanel";
+import TeacherPanel from "./pages/TeacherPanel";
 import AdminPanel from "./pages/AdminPanel";
-import './App.css';
 
-function App() {
+const App: React.FC = () => {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<LoginPage />} />
-        <Route path="/teacher" element={<TeacherPanel />} />
         <Route path="/student" element={<StudentPanel />} />
+        <Route path="/teacher" element={<TeacherPanel />} />
         <Route path="/admin" element={<AdminPanel />} />
       </Routes>
     </BrowserRouter>
   );
-}
+};
 
 export default App;
