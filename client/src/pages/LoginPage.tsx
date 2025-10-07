@@ -1,24 +1,30 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import "../pages/styles/LoginStyle.css";
 
 function LoginPage() {
   const [perfil, setPerfil] = useState("Profesor"); // valor inicial
+  const navigate = useNavigate();
 
   return (
     <div className="login-container">
       {/* Logo Duoc */}
       <header className="login-header">
-        <img src="/logo-duoc.png" alt="Duoc UC" className="logo-duoc" />
-        <img src="/logo-coevia.png" alt="COEVIA" className="logo-coevia" />
+        <img
+          src="/src/assets/logo-duoc.png"
+          alt="Duoc UC"
+          className="logo-duoc"
+        />
+        <img
+          src="/src/assets/COEVIA_LOGO_BLANCO.png"
+          alt="COEVIA"
+          className="logo-coevia"
+        />
       </header>
 
       {/* Caja principal */}
-      <div className="login-box">
+      <div className="login-box" style={{ color: "#032445" }}>
         <h2>Iniciar sesión</h2>
-        <p>
-          Si ya posees una cuenta, inicia sesión a continuación, sino,{" "}
-          <a href="#">regístrate aquí</a>
-        </p>
 
         {/* Selector de perfil */}
         <div className="perfil-selector">
@@ -43,12 +49,22 @@ function LoginPage() {
         </div>
 
         {/* Links */}
-        <p className="forgot">
-          ¿Olvidaste tu contraseña? <a href="#">Click aquí</a>
+        <p className="forgot" style={{ color: "blue" }}>
+          <a href="#">¿Olvidaste tu contraseña?</a>
         </p>
 
-        {/* Botón ingresar */}
-        <button className="login-btn">Ingresar</button>
+        <div style={{ display: "flex", gap: 8 }}>
+          {/* Botón ingresar */}
+          <button className="login-btn">Ingresar</button>
+
+          {/* Botón para ir a registro */}
+          <button
+            className="register-btn"
+            onClick={() => navigate("/register")}
+          >
+            Registrarse
+          </button>
+        </div>
       </div>
     </div>
   );
