@@ -169,6 +169,9 @@ img.brand {
   display: flex;
   align-items: center;
   justify-content: space-between;
+.toast-error {
+  background: var(--danger);
+}
   gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;

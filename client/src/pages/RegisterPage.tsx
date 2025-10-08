@@ -43,6 +43,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [ramos, setRamos] = useState<string[]>([]);
   const [ramoInput, setRamoInput] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{
@@ -121,6 +122,30 @@ export default function RegisterPage() {
     setRamoInput("");
   }
 
+  useEffect(() => {
+    if (!ramoInput || ramoInput.trim().length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const id = setTimeout(() => {
+      fetch(`http://localhost:4000/api/courses/suggest?q=${encodeURIComponent(ramoInput)}`)
+        .then((r) => r.json())
+        .then((list) => setSuggestions(list))
+        .catch(() => setSuggestions([]));
+    }, 250);
+    return () => clearTimeout(id);
+  }, [ramoInput]);
+
+  function chooseSuggestion(s: string) {
+    if (ramos.includes(s)) {
+      setToast({ type: 'error', message: 'El ramo ya está agregado' });
+      return;
+    }
+    setRamos((s0) => [...s0, s]);
+    setRamoInput('');
+    setSuggestions([]);
+  }
+
   function removeRamo(idx: number) {
     setRamos((s) => s.filter((_, i) => i !== idx));
   }
@@ -157,6 +182,7 @@ export default function RegisterPage() {
               <input
                 value={nombre}
                 onChange={(e) => setNombre(e.target.value)}
+                placeholder="Ingrese su nombre"
               />
               {errors.nombre && <div className="error">{errors.nombre}</div>}
             </div>
@@ -165,6 +191,7 @@ export default function RegisterPage() {
               <input
                 value={apellido}
                 onChange={(e) => setApellido(e.target.value)}
+                placeholder="Ingrese su apellido"
               />
               {errors.apellido && (
                 <div className="error">{errors.apellido}</div>
@@ -188,6 +215,7 @@ export default function RegisterPage() {
                 type="email"
                 value={correo}
                 onChange={(e) => setCorreo(e.target.value)}
+                placeholder="correo@ejemplo.com"
               />
               {errors.correo && <div className="error">{errors.correo}</div>}
             </div>
@@ -199,6 +227,7 @@ export default function RegisterPage() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="Ingrese su contraseña"
             />
             {errors.password && <div className="error">{errors.password}</div>}
           </div>
@@ -232,6 +261,16 @@ export default function RegisterPage() {
                   Agregar
                 </button>
               </div>
+              {suggestions.length > 0 && (
+                <div className="suggestions">
+                  {suggestions.map((s, idx) => (
+                    <div key={idx} className="suggestion" onClick={() => chooseSuggestion(s)}>
+                      {s}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="ramos-list">
                 {ramos.map((r, i) => (
                   <div key={i} className="ramos-item">
