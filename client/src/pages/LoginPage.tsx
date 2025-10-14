@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "../pages/styles/LoginStyle.css";
+import logoDuoc from "../assets/logo-duoc.png";
+import coeviaWhite from "../assets/COEVIA_LOGO_BLANCO.png";
 
 function LoginPage() {
   const [perfil, setPerfil] = useState("Profesor"); // valor inicial
@@ -39,21 +41,13 @@ function LoginPage() {
     <div className="login-container">
       {/* Logo Duoc */}
       <header className="login-header">
-        <img
-          src="/src/assets/logo-duoc.png"
-          alt="Duoc UC"
-          className="logo-duoc"
-        />
-        <img
-          src="/src/assets/COEVIA_LOGO_BLANCO.png"
-          alt="COEVIA"
-          className="logo-coevia"
-        />
+        <img src={logoDuoc} alt="Duoc UC" className="logo-duoc" />
+        <img src={coeviaWhite} alt="COEVIA" className="logo-coevia" />
       </header>
 
       {/* Caja principal */}
       <div className="login-box" style={{ color: "#032445" }}>
-        <h2>Iniciar sesión</h2>
+        <h2>¡Bienvenido a COEVIA! Inicia sesión</h2>
 
         {/* Selector de perfil */}
         <div className="perfil-selector">

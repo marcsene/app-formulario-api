@@ -4,10 +4,12 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const bcrypt = require("bcrypt");
-const jwt = require('jsonwebtoken');
+const jwt = require("jsonwebtoken");
 
 const User = require("./models/User");
 const Course = require("./models/Course");
+const multer = require("multer");
+const fs = require("fs");
 
 const app = express();
 app.use(cors());
@@ -18,7 +20,7 @@ const MONGO_URI =
   process.env.MONGO_DB_URI ||
   "mongodb://localhost:27017/coevia";
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
 
 function maskUri(uri) {
   // hide credentials between // and @ if present
@@ -88,12 +90,10 @@ app.post("/api/register", async (req, res) => {
       return res.status(400).json({ message: "RUT inválido" });
     }
     if (!validatePassword(password)) {
-      return res
-        .status(400)
-        .json({
-          message:
-            "La contraseña debe tener al menos 8 caracteres, incluir letras y números",
-        });
+      return res.status(400).json({
+        message:
+          "La contraseña debe tener al menos 8 caracteres, incluir letras y números",
+      });
     }
 
     const existing = await User.findOne({ correo });
@@ -124,7 +124,11 @@ app.post("/api/register", async (req, res) => {
     // If the new user is a Docente, create Course documents for their ramos
     // so they show up in /api/courses?teacher=<id>. This is best-effort and
     // won't fail the registration if course creation encounters an error.
-    if (perfil === "Docente" && Array.isArray(finalRamos) && finalRamos.length > 0) {
+    if (
+      perfil === "Docente" &&
+      Array.isArray(finalRamos) &&
+      finalRamos.length > 0
+    ) {
       (async () => {
         try {
           for (const rawTitle of finalRamos) {
@@ -137,9 +141,13 @@ app.post("/api/register", async (req, res) => {
             if (existingCourse) {
               // ensure this docente is listed in teachers
               const teachers = existingCourse.teachers || [];
-              const already = teachers.some((t) => String(t) === String(user._id));
+              const already = teachers.some(
+                (t) => String(t) === String(user._id)
+              );
               if (!already) {
-                existingCourse.teachers = Array.from(new Set([...teachers, user._id]));
+                existingCourse.teachers = Array.from(
+                  new Set([...teachers, user._id])
+                );
                 await existingCourse.save();
               }
             } else {
@@ -162,35 +170,40 @@ app.post("/api/register", async (req, res) => {
 });
 
 // --- Authentication ---
-app.post('/api/login', async (req, res) => {
+app.post("/api/login", async (req, res) => {
   try {
     const { correo, password } = req.body;
-    if (!correo || !password) return res.status(400).json({ message: 'Credenciales incompletas' });
+    if (!correo || !password)
+      return res.status(400).json({ message: "Credenciales incompletas" });
     const user = await User.findOne({ correo });
-    if (!user) return res.status(401).json({ message: 'Credenciales inválidas' });
+    if (!user)
+      return res.status(401).json({ message: "Credenciales inválidas" });
     const ok = await bcrypt.compare(password, user.password);
-    if (!ok) return res.status(401).json({ message: 'Credenciales inválidas' });
+    if (!ok) return res.status(401).json({ message: "Credenciales inválidas" });
 
-    const token = jwt.sign({ id: user._id, perfil: user.perfil }, JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign({ id: user._id, perfil: user.perfil }, JWT_SECRET, {
+      expiresIn: "7d",
+    });
     return res.json({ token, perfil: user.perfil, userId: user._id });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 
 function authenticate(req, res, next) {
   const auth = req.headers.authorization;
-  if (!auth) return res.status(401).json({ message: 'No autorizado' });
-  const parts = auth.split(' ');
-  if (parts.length !== 2 || parts[0] !== 'Bearer') return res.status(401).json({ message: 'Formato de token inválido' });
+  if (!auth) return res.status(401).json({ message: "No autorizado" });
+  const parts = auth.split(" ");
+  if (parts.length !== 2 || parts[0] !== "Bearer")
+    return res.status(401).json({ message: "Formato de token inválido" });
   const token = parts[1];
   try {
     const payload = jwt.verify(token, JWT_SECRET);
     req.user = payload; // { id, perfil }
     next();
   } catch (err) {
-    return res.status(401).json({ message: 'Token inválido' });
+    return res.status(401).json({ message: "Token inválido" });
   }
 }
 
@@ -211,17 +224,142 @@ app.get("/api/courses", async (req, res) => {
 });
 
 // Suggest course titles for autocomplete
-app.get('/api/courses/suggest', async (req, res) => {
+app.get("/api/courses/suggest", async (req, res) => {
   try {
-    const q = String(req.query.q || '').trim();
+    const q = String(req.query.q || "").trim();
     if (!q) return res.json([]);
-    const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const courses = await Course.find({ title: regex }).limit(10).select('title');
+    const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    const courses = await Course.find({ title: regex })
+      .limit(10)
+      .select("title");
     const titles = Array.from(new Set(courses.map((c) => c.title)));
     return res.json(titles);
   } catch (err) {
     console.error(err);
     return res.status(500).json([]);
+  }
+});
+
+// --- Multer file upload config ---
+const uploadsDir = path.resolve(__dirname, "uploads");
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    cb(null, uploadsDir);
+  },
+  filename: function (req, file, cb) {
+    const safe =
+      Date.now() + "_" + file.originalname.replace(/[^a-zA-Z0-9.\-\_\s]/g, "");
+    cb(null, safe);
+  },
+});
+
+function fileFilter(req, file, cb) {
+  const allowed = [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+  ];
+  if (allowed.includes(file.mimetype)) cb(null, true);
+  else cb(new Error("Tipo de archivo no permitido"), false);
+}
+
+const upload = multer({
+  storage,
+  fileFilter,
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+// Upload materials for a course (evaluation and rubric)
+app.post(
+  "/api/courses/:id/materials",
+  authenticate,
+  upload.fields([
+    { name: "evaluationFile", maxCount: 1 },
+    { name: "rubricFile", maxCount: 1 },
+  ]),
+  async (req, res) => {
+    try {
+      const courseId = req.params.id;
+      const userId = req.user.id;
+      const { unit } = req.body;
+
+      const course = await Course.findById(courseId);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+
+      // Only teachers of the course (or admins) can upload
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher)
+        return res
+          .status(403)
+          .json({
+            message: "No tienes permisos para subir materiales a este curso",
+          });
+
+      const evalFile =
+        req.files && req.files.evaluationFile
+          ? req.files.evaluationFile[0]
+          : null;
+      const rubFile =
+        req.files && req.files.rubricFile ? req.files.rubricFile[0] : null;
+
+      if (!evalFile && !rubFile)
+        return res
+          .status(400)
+          .json({
+            message:
+              "Se requiere al menos un archivo (evaluationFile o rubricFile)",
+          });
+
+      const material = {
+        unit: unit || "General",
+        evaluation: evalFile ? path.basename(evalFile.path) : null,
+        rubric: rubFile ? path.basename(rubFile.path) : null,
+        uploadedBy: userId,
+        createdAt: new Date(),
+      };
+
+      course.materials = course.materials || [];
+      course.materials.unshift(material);
+      await course.save();
+
+      return res.status(201).json({ ok: true, material });
+    } catch (err) {
+      console.error(err);
+      // Multer fileFilter errors end up here
+      return res.status(500).json({ message: err.message || "Error interno" });
+    }
+  }
+);
+
+// Serve uploaded files statically
+app.use("/uploads", express.static(uploadsDir));
+
+// Return materials for a course with public URLs
+app.get("/api/courses/:id/materials", async (req, res) => {
+  try {
+    const course = await Course.findById(req.params.id).populate(
+      "materials.uploadedBy",
+      "nombre apellido correo"
+    );
+    if (!course)
+      return res.status(404).json({ message: "Curso no encontrado" });
+    const host = req.protocol + "://" + req.get("host");
+    const items = (course.materials || []).map((m) => ({
+      unit: m.unit,
+      evaluationUrl: m.evaluation ? host + "/uploads/" + m.evaluation : null,
+      rubricUrl: m.rubric ? host + "/uploads/" + m.rubric : null,
+      uploadedBy: m.uploadedBy,
+      createdAt: m.createdAt,
+    }));
+    return res.json(items);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 
@@ -248,7 +386,9 @@ app.post("/api/courses", async (req, res) => {
       const teachers = existingCourse.teachers || [];
       const already = teachers.some((t) => String(t) === String(teacher._id));
       if (already) {
-        return res.status(409).json({ message: "Curso ya existe para este docente" });
+        return res
+          .status(409)
+          .json({ message: "Curso ya existe para este docente" });
       }
       existingCourse.teachers = Array.from(new Set([...teachers, teacher._id]));
       await existingCourse.save();
@@ -266,22 +406,27 @@ app.post("/api/courses", async (req, res) => {
 
 // Migrate ramos from a specific user into Course documents.
 // Usage: POST /api/courses/migrate-user/:userId?removeAfter=true
-app.post('/api/courses/migrate-user/:userId', async (req, res) => {
+app.post("/api/courses/migrate-user/:userId", async (req, res) => {
   try {
     const { userId } = req.params;
-    const removeAfter = String(req.query.removeAfter || '').toLowerCase() === 'true';
+    const removeAfter =
+      String(req.query.removeAfter || "").toLowerCase() === "true";
 
     const user = await User.findById(userId);
-    if (!user) return res.status(404).json({ message: 'Usuario no encontrado' });
+    if (!user)
+      return res.status(404).json({ message: "Usuario no encontrado" });
 
     const ramos = Array.isArray(user.ramos) ? user.ramos : [];
-    if (ramos.length === 0) return res.json({ migrated: 0, message: 'No hay ramos para migrar' });
+    if (ramos.length === 0)
+      return res.json({ migrated: 0, message: "No hay ramos para migrar" });
 
     let migrated = 0;
     for (const rawTitle of ramos) {
-      const title = String(rawTitle || '').trim();
+      const title = String(rawTitle || "").trim();
       if (!title) continue;
-      const existing = await Course.findOne({ title: new RegExp('^' + escapeRegex(title) + '$', 'i') });
+      const existing = await Course.findOne({
+        title: new RegExp("^" + escapeRegex(title) + "$", "i"),
+      });
       if (existing) {
         const teachers = existing.teachers || [];
         const already = teachers.some((t) => String(t) === String(user._id));
@@ -305,7 +450,7 @@ app.post('/api/courses/migrate-user/:userId', async (req, res) => {
     return res.json({ migrated, removeAfter });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 

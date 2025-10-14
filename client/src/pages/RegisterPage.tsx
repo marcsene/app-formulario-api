@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import "../pages/styles/RegisterStyle.css";
+import coeviaLogo from "../assets/COEVIA_LOGO.png";
 
 function validateRut(input: string) {
   const rut = String(input)
@@ -128,7 +129,11 @@ export default function RegisterPage() {
       return;
     }
     const id = setTimeout(() => {
-      fetch(`http://localhost:4000/api/courses/suggest?q=${encodeURIComponent(ramoInput)}`)
+      fetch(
+        `http://localhost:4000/api/courses/suggest?q=${encodeURIComponent(
+          ramoInput
+        )}`
+      )
         .then((r) => r.json())
         .then((list) => setSuggestions(list))
         .catch(() => setSuggestions([]));
@@ -138,11 +143,11 @@ export default function RegisterPage() {
 
   function chooseSuggestion(s: string) {
     if (ramos.includes(s)) {
-      setToast({ type: 'error', message: 'El ramo ya está agregado' });
+      setToast({ type: "error", message: "El ramo ya está agregado" });
       return;
     }
     setRamos((s0) => [...s0, s]);
-    setRamoInput('');
+    setRamoInput("");
     setSuggestions([]);
   }
 
@@ -166,11 +171,7 @@ export default function RegisterPage() {
     <div className="register-page">
       <div className="card">
         <header className="card-header">
-          <img
-            src="/src/assets/COEVIA_LOGO.png"
-            alt="COEVIA"
-            className="brand"
-          />
+          <img src={coeviaLogo} alt="COEVIA" className="brand" />
           <h2>Crear cuenta</h2>
           <p className="muted">Completa los datos para crear tu cuenta</p>
         </header>
@@ -264,7 +265,11 @@ export default function RegisterPage() {
               {suggestions.length > 0 && (
                 <div className="suggestions">
                   {suggestions.map((s, idx) => (
-                    <div key={idx} className="suggestion" onClick={() => chooseSuggestion(s)}>
+                    <div
+                      key={idx}
+                      className="suggestion"
+                      onClick={() => chooseSuggestion(s)}
+                    >
                       {s}
                     </div>
                   ))}

@@ -1,0 +1,196 @@
+/* Styles specific for the TeacherPanel layout and banner */
+.teacher-page {
+  min-height: 100vh;
+  background: #f0eded; /* dark background to match banner */
+  color: #fff;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial;
+}
+.teacher-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px;
+  background-color: #032445; /* navy banner */
+  position: relative;
+}
+.banner-left {
+  flex: 0 0 auto;
+}
+.banner-logo.duoc {
+  height: 64px;
+}
+.banner-center {
+  flex: 1 1 auto;
+  /* background image applied inline from React to ensure Vite bundles it correctly */
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  height: 84px;
+}
+.banner-right {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.teacher-name {
+  font-weight: 700;
+  color: #fff;
+}
+.actions-menu .ghost {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: white;
+}
+.menu-dropdown {
+  position: absolute;
+  right: 24px;
+  top: 84px;
+  background: #fff;
+  color: #000;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+}
+.menu-item {
+  padding: 10px 14px;
+  cursor: pointer;
+}
+.menu-item:hover {
+  background: #f3f6fb;
+}
+
+.teacher-layout {
+  display: flex;
+  gap: 18px;
+  padding: 20px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.teacher-sidebar {
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.small-card {
+  background: #032445;
+  border-radius: 12px;
+  padding: 12px;
+}
+.small-card h4 {
+  color: #fff;
+  margin: 0 0 6px 0;
+}
+.materias-list li {
+  color: #fff;
+}
+
+.teacher-main {
+  flex: 1;
+}
+.courses-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.course-card {
+  background: #ffb700;
+  color: #0f172a;
+  padding: 16px;
+  border-radius: 12px;
+}
+
+@media (max-width: 900px) {
+  .teacher-layout {
+    flex-direction: column;
+    padding: 12px;
+  }
+  .teacher-sidebar {
+    width: 100%;
+  }
+  .banner-center {
+    display: none;
+  }
+}
+
+/* Modal overlay and panel (global) */
+.modal-overlay {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(3, 36, 69, 0.6); /* navy translucent */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  transition: 0.3s ease-in-out;
+}
+.modal {
+  background: #032445;
+  color: #fff;
+  width: 560px;
+  max-width: 92%;
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: 0 12px 40px rgba(2, 6, 23, 0.16);
+}
+.modal h3 {
+  margin: 0 0 8px 0;
+}
+.modal label {
+  font-weight: 600;
+  color: #fff;
+}
+.modal input[type="file"] {
+  margin-bottom: 6px;
+}
+.modal select,
+.modal input[type="file"] {
+  background: #fff;
+  color: #021124;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #e6e9ef;
+}
+.modal .primary {
+  margin-right: 8px;
+}
+
+/* Modal entrance animation */
+.modal {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.995);
+  animation: modal-zoom 160ms ease-out forwards;
+}
+@keyframes modal-zoom {
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Upload progress bar */
+.upload-progress {
+  height: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-top: 10px;
+}
+.upload-progress > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #4ade80, #06b6d4);
+  width: 0%;
+  transition: width 120ms linear;
+}
+.upload-meta {
+  font-size: 12px;
+  margin-top: 6px;
+  color: #cfe9ff;
+}
