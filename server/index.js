@@ -1,5 +1,7 @@
 const path = require("path");
-require("dotenv").config({ path: path.resolve(__dirname, "config.env") });
+// Buscar .env primero en server/, luego en raíz
+require("dotenv").config({ path: path.resolve(__dirname, ".env") });
+require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
@@ -34,7 +36,9 @@ if (MONGO_URI.includes("localhost:27017")) {
 } else {
   console.log("Using MongoDB URI:", maskUri(MONGO_URI));
 }
-
+console.log("=== DEBUG INFO ===");
+console.log("MONGO_URI:", process.env.MONGO_URI);
+console.log("==================");
 mongoose
   .connect(MONGO_URI)
   .then(() => console.log("MongoDB connected"))
@@ -294,11 +298,9 @@ app.post(
         (t) => String(t) === String(userId)
       );
       if (!isTeacher)
-        return res
-          .status(403)
-          .json({
-            message: "No tienes permisos para subir materiales a este curso",
-          });
+        return res.status(403).json({
+          message: "No tienes permisos para subir materiales a este curso",
+        });
 
       const evalFile =
         req.files && req.files.evaluationFile
@@ -308,12 +310,10 @@ app.post(
         req.files && req.files.rubricFile ? req.files.rubricFile[0] : null;
 
       if (!evalFile && !rubFile)
-        return res
-          .status(400)
-          .json({
-            message:
-              "Se requiere al menos un archivo (evaluationFile o rubricFile)",
-          });
+        return res.status(400).json({
+          message:
+            "Se requiere al menos un archivo (evaluationFile o rubricFile)",
+        });
 
       const material = {
         unit: unit || "General",

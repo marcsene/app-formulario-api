@@ -4,11 +4,13 @@ services:
     image: mongo:6.0
     container_name: coevia-mongo
     restart: unless-stopped
+    ports:
+      - "27017:27017"
     volumes:
       - mongo-data:/data/db
     environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: example
+      MONGO_INITDB_ROOT_USERNAME: "root"
+      MONGO_INITDB_ROOT_PASSWORD: "example"
 
   server:
     build:
@@ -38,4 +40,4 @@ services:
       - server
 
 volumes:
-  mongo-data:
+  mongo-data: {}
