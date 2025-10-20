@@ -3,6 +3,7 @@ import "../pages/styles/RegisterStyle.css";
 import "../pages/styles/TeacherPanel.css";
 import logoDuoc from "../assets/logo-duoc.png";
 import coeviaWhite from "../assets/COEVIA_LOGO_BLANCO.png";
+import Sidebar from "../components/Sidebar";
 import { useNavigate } from "react-router-dom";
 
 export default function TeacherPanel() {
@@ -11,7 +12,6 @@ export default function TeacherPanel() {
   const [teacherName, setTeacherName] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedCourse, setSelectedCourse] = useState<any | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
   const [unit, setUnit] = useState("Unidad 1");
   const [evaluationFile, setEvaluationFile] = useState<File | null>(null);
   const [rubricFile, setRubricFile] = useState<File | null>(null);
@@ -21,8 +21,8 @@ export default function TeacherPanel() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    const userId = localStorage.getItem('userId');
+    const token = localStorage.getItem("token");
+    const userId = localStorage.getItem("userId");
     if (!token || !userId) {
       setLoading(false);
       return;
@@ -134,8 +134,7 @@ export default function TeacherPanel() {
         xhr.onload = async () => {
           if (xhr.status >= 200 && xhr.status < 300) {
             try {
-              // success
-              setModalOpen(false);
+              // success: keep the course selected, clear file inputs
               setSelectedCourse(null);
               setEvaluationFile(null);
               setRubricFile(null);
@@ -222,153 +221,221 @@ export default function TeacherPanel() {
       </div>
 
       <div className="teacher-layout">
-        <aside className="teacher-sidebar">
-          <div className="small-card">
-            <h4>Materias registradas</h4>
-            {loading ? (
-              <p className="muted">Cargando...</p>
-            ) : courses.length === 0 ? (
-              <p className="muted">No tienes ramos</p>
-            ) : (
-              <ul className="materias-list">
-                {courses.map((c) => (
-                  <li key={c._id}>{c.title}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="small-card">
-            <h4>Secciones</h4>
-            <p className="muted">
-              (Próximamente) Organiza secciones por materia aquí.
-            </p>
-          </div>
-        </aside>
+        <Sidebar
+          items={courses}
+          activeId={selectedCourse?._id}
+          onSelect={async (it: any) => {
+            setSelectedCourse(it);
+            await loadMaterials(it._id);
+          }}
+        />
 
         <main className="teacher-main">
           {loading ? (
             <p className="muted">Cargando...</p>
           ) : courses.length === 0 ? (
             <p className="muted">No tienes ramos asignados</p>
-          ) : (
-            <div style={{ display: 'grid', gap: 12 }}>
-              {courses.map((c) => (
+          ) : selectedCourse ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div className="card" style={{ padding: 18, borderRadius: 12 }}>
                 <div
-                  key={c._id}
-                  className="card course-card"
-                  onClick={async () => {
-                    setSelectedCourse(c);
-                    setModalOpen(true);
-                    await loadMaterials(c._id);
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "flex-start",
+                    gap: 16,
                   }}
-                  style={{ cursor: "pointer" }}
                 >
-                  <h3>{c.title}</h3>
-                  <p className="muted">
-                    Alumnos inscritos: {c.students?.length || 0}
-                  </p>
+                  {/* Left: course info and welcome card */}
+                  <div style={{ flex: 1, minWidth: 360 }}>
+                    <h2 style={{ margin: 0 }}>{selectedCourse.title}</h2>
+                    <div style={{ color: "#6b7280", marginTop: 6 }}>
+                      Alumnos inscritos: {selectedCourse.students?.length || 0}
+                    </div>
+
+                    <div className="welcome-card" style={{ marginTop: 12 }}>
+                      <div className="welcome-inner">
+                        <div
+                          className="welcome-logo"
+                          style={{ backgroundImage: `url(${coeviaWhite})` }}
+                        />
+                        <h2>Bienvenido a COEVIA</h2>
+                        <p className="muted" style={{ maxWidth: 680 }}>
+                          En este panel puedes subir evaluaciones y sus rúbricas
+                          para que sean procesadas por la plataforma. Antes de
+                          subir, asegúrate de tener tus archivos en formato PDF
+                          o DOCX. Primero selecciona la materia en la barra
+                          izquierda, luego completa la unidad y sube los
+                          archivos.
+                        </p>
+                        <ul style={{ marginTop: 12 }}>
+                          <li>Formato permitido: PDF o DOCX</li>
+                          <li>Tamaño máximo por archivo: 10MB</li>
+                          <li>
+                            Sube primero la evaluación y opcionalmente la
+                            rúbrica
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right: upload form and actions */}
+                  <div
+                    style={{
+                      width: 380,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
+                    <select
+                      value={unit}
+                      onChange={(e) => setUnit(e.target.value)}
+                      style={{
+                        background: "#cfb000a4",
+                        borderRadius: 6,
+                        padding: 6,
+                        color: "black",
+                      }}
+                    >
+                      <option>Unidad 1</option>
+                      <option>Unidad 2</option>
+                      <option>Unidad 3</option>
+                    </select>
+
+                    <div>
+                      <label>Archivo de evaluación (pdf/docx)</label>
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx"
+                        onChange={(e) =>
+                          setEvaluationFile(e.target.files?.[0] || null)
+                        }
+                      />
+                    </div>
+
+                    <div>
+                      <label>Rúbrica (pdf/docx)</label>
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx"
+                        onChange={(e) =>
+                          setRubricFile(e.target.files?.[0] || null)
+                        }
+                      />
+                    </div>
+
+                    <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                      <button
+                        className="primary"
+                        onClick={handleUpload}
+                        disabled={uploading}
+                      >
+                        {uploading ? "Subiendo..." : "Subir"}
+                      </button>
+                      <button
+                        className="ghost"
+                        onClick={() => {
+                          setSelectedCourse(null);
+                          setMaterials([]);
+                        }}
+                      >
+                        Cerrar
+                      </button>
+                    </div>
+
+                    {uploadError && <div className="error">{uploadError}</div>}
+
+                    {uploading && (
+                      <>
+                        <div className="upload-progress" aria-hidden>
+                          <i style={{ width: `${uploadProgress}%` }} />
+                        </div>
+                        <div className="upload-meta">
+                          Subiendo {uploadProgress}%
+                        </div>
+                      </>
+                    )}
+
+                    {materials.length > 0 && (
+                      <div style={{ marginTop: 12 }}>
+                        <strong>Materiales subidos</strong>
+                        <ul>
+                          {materials.map((m, idx) => (
+                            <li key={idx}>
+                              {m.unit} —
+                              {m.evaluationUrl && (
+                                <a
+                                  href={m.evaluationUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {" "}
+                                  Evaluación
+                                </a>
+                              )}
+                              {m.rubricUrl && (
+                                <a
+                                  style={{ marginLeft: 8 }}
+                                  href={m.rubricUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {" "}
+                                  Rúbrica
+                                </a>
+                              )}
+                              <span style={{ marginLeft: 8, color: "#666" }}>
+                                {new Date(m.createdAt).toLocaleString()}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              ))}
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+              <div style={{ flex: 1 }}>
+                <div className="welcome-card">
+                  <div className="welcome-inner">
+                    <div
+                      className="welcome-logo"
+                      style={{ backgroundImage: `url(${coeviaWhite})` }}
+                    />
+                    <h2>Bienvenido a COEVIA</h2>
+                    <p
+                      className="muted"
+                      style={{ maxWidth: 760, color: "#000000ff" }}
+                    >
+                      En este apartado puedes subir evaluaciones y sus rúbricas
+                      para que sean procesadas por la plataforma. Antes de
+                      subir, asegurate de tener tus archivos en formato PDF o
+                      DOCX. Para poder subir documentos, primero debes
+                      seleccionar una materia que tengas registrada en el
+                      sistema desde la barra lateral izquierda. Luego, completa
+                      la unidad y sube los archivos correspondientes.
+                    </p>
+                    <ul style={{ marginTop: 12 }}>
+                      <li>Formato permitido: PDF o DOCX</li>
+                      <li>Tamaño máximo por archivo: 10MB</li>
+                      <li>
+                        Sube primero la evaluación y opcionalmente la rúbrica
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </main>
       </div>
 
-      {/* Modal */}
-      {modalOpen && selectedCourse && (
-        <div className="modal-overlay">
-          <div className="modal">
-            <h3>Subir material - {selectedCourse.title}</h3>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <label>Unidad</label>
-              <select value={unit} onChange={(e) => setUnit(e.target.value)}>
-                <option>Unidad 1</option>
-                <option>Unidad 2</option>
-                <option>Unidad 3</option>
-              </select>
-
-              <label>Archivo de evaluación (pdf/docx)</label>
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx"
-                onChange={(e) => setEvaluationFile(e.target.files?.[0] || null)}
-              />
-
-              <label>Rúbrica (pdf/docx)</label>
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx"
-                onChange={(e) => setRubricFile(e.target.files?.[0] || null)}
-              />
-
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  className="primary"
-                  onClick={handleUpload}
-                  disabled={uploading}
-                >
-                  {uploading ? "Subiendo..." : "Subir"}
-                </button>
-                <button
-                  className="ghost"
-                  onClick={() => {
-                    setModalOpen(false);
-                    setSelectedCourse(null);
-                  }}
-                >
-                  Cerrar
-                </button>
-              </div>
-              {uploadError && <div className="error">{uploadError}</div>}
-              {uploading && (
-                <>
-                  <div className="upload-progress" aria-hidden>
-                    <i style={{ width: `${uploadProgress}%` }} />
-                  </div>
-                  <div className="upload-meta">Subiendo {uploadProgress}%</div>
-                </>
-              )}
-              {materials.length > 0 && (
-                <div style={{ marginTop: 12 }}>
-                  <strong>Materiales subidos</strong>
-                  <ul>
-                    {materials.map((m, idx) => (
-                      <li key={idx}>
-                        {m.unit} —
-                        {m.evaluationUrl && (
-                          <a
-                            href={m.evaluationUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {" "}
-                            Evaluación
-                          </a>
-                        )}
-                        {m.rubricUrl && (
-                          <a
-                            style={{ marginLeft: 8 }}
-                            href={m.rubricUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {" "}
-                            Rúbrica
-                          </a>
-                        )}
-                        <span style={{ marginLeft: 8, color: "#666" }}>
-                          {new Date(m.createdAt).toLocaleString()}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal removed - course details now render inline in main area */}
     </div>
   );
 }
