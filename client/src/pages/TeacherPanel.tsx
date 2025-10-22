@@ -15,6 +15,7 @@ export default function TeacherPanel() {
   const [unit, setUnit] = useState("Unidad 1");
   const [evaluationFile, setEvaluationFile] = useState<File | null>(null);
   const [rubricFile, setRubricFile] = useState<File | null>(null);
+  const [aiPrompt, setAiPrompt] = useState<string>("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -52,6 +53,7 @@ export default function TeacherPanel() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Logout helper (used in menu)
   function handleLogout() {
     localStorage.removeItem("token");
     localStorage.removeItem("userId");
@@ -59,6 +61,7 @@ export default function TeacherPanel() {
     navigate("/");
   }
 
+  // Upload handler (moved out of useEffect)
   async function handleUpload() {
     if (!selectedCourse) return;
     setUploadError(null);
@@ -71,7 +74,7 @@ export default function TeacherPanel() {
       setUploadError("No autorizado");
       return;
     }
-    // client-side validation
+
     const allowed = [
       "application/pdf",
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -111,6 +114,7 @@ export default function TeacherPanel() {
 
     const fd = new FormData();
     fd.append("unit", unit);
+    if (aiPrompt && aiPrompt.trim().length > 0) fd.append("aiPrompt", aiPrompt);
     if (evaluationFile) fd.append("evaluationFile", evaluationFile);
     if (rubricFile) fd.append("rubricFile", rubricFile);
 
@@ -323,6 +327,21 @@ export default function TeacherPanel() {
                         onChange={(e) =>
                           setRubricFile(e.target.files?.[0] || null)
                         }
+                      />
+                    </div>
+
+                    <div>
+                      <label>Prompt para la IA</label>
+                      <textarea
+                        value={aiPrompt}
+                        onChange={(e) => setAiPrompt(e.target.value)}
+                        placeholder="Describa cómo debe evaluar la IA: criterios, peso, fuentes de verdad, formato de respuesta, etc."
+                        style={{
+                          width: "100%",
+                          minHeight: 120,
+                          padding: 4,
+                          borderRadius: 6,
+                        }}
                       />
                     </div>
 

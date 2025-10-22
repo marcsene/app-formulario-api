@@ -17,6 +17,7 @@ const courseSchema = new mongoose.Schema(
         evaluation: String, // relative path to evaluation file
         rubric: String, // relative path to rubric file
         uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        aiResult: { type: Object },
         createdAt: { type: Date, default: Date.now },
       },
     ],
