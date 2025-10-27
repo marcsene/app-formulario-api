@@ -8,22 +8,22 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
   cursor: pointer;
+  font-size: 14px;
+  transition: background 0.15s ease;
 }
 .nav-item:focus {
-  outline: 2px solid rgba(3, 36, 69, 0.12);
+  outline: 2px solid rgba(0, 0, 0, 0.08);
 }
 .nav-item .nav-icon svg {
   display: block;
 }
 .nav-item.active {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 183, 0, 0.219),
-    rgba(3, 36, 69, 0.04)
-  );
-  border-left: 4px solid #ffb700;
-  padding-left: 8px;
+  /* minimal active state like Copilot */
+  background: var(--accent);
+  color: #1f1f1f;
+  box-shadow: var(--shadow-sm);
+  font-weight: 500;
 }

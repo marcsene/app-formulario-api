@@ -1,0 +1,97 @@
+.student-container {
+  background-color: var(--panel-bg);
+  min-height: 100vh;
+  font-family: "Segoe UI", sans-serif;
+  transition: background-color 0.3s ease;
+}
+
+/* Header */
+.student-header {
+  background: linear-gradient(135deg, var(--banner-start) 0%, var(--banner-end) 100%);
+  color: white;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.8rem 2rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.logo-section {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.logo-duoc {
+  height: 42px;
+}
+
+.logo-divider {
+  width: 2px;
+  height: 40px;
+  background-color: white;
+  opacity: 0.4;
+}
+
+.logo-coevia {
+  height: 50px; /* tamaño ajustado más pequeño */
+}
+
+/* Info del estudiante */
+.student-info {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.student-name {
+  font-weight: bold;
+  text-transform: capitalize;
+}
+
+.student-button {
+  background-color: var(--accent);
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 500;
+  color: #1f1f1f;
+  transition: background 0.3s ease;
+}
+
+.student-button:hover {
+  opacity: 0.85;
+}
+
+/* Main content */
+.student-main {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+  padding: 2rem;
+}
+
+.student-card {
+  background-color: var(--card-bg);
+  border-radius: 12px;
+  padding: 1.5rem;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.student-card h2 {
+  color: var(--text-dark);
+  margin-bottom: 1rem;
+}
+
+.student-card ul {
+  list-style: disc;
+  padding-left: 1.5rem;
+  color: var(--text-dark);
+}
+
+.student-card p {
+  color: var(--text-light);
+}

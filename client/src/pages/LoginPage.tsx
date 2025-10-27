@@ -39,67 +39,77 @@ function LoginPage() {
 
   return (
     <div className="login-container">
-      {/* Logo Duoc */}
+      {/* Banner header - mismo estilo que TeacherPanel */}
       <header className="login-header">
-        <img src={logoDuoc} alt="Duoc UC" className="logo-duoc" />
-        <img src={coeviaWhite} alt="COEVIA" className="logo-coevia" />
+        <div className="header-left">
+          <img src={logoDuoc} alt="Duoc UC" className="logo-duoc" />
+        </div>
+        <div className="header-center">
+          <img src={coeviaWhite} alt="COEVIA" className="logo-coevia" />
+        </div>
+        <div className="header-right">
+          {/* Espacio para mantener simetría */}
+        </div>
       </header>
 
-      {/* Caja principal */}
-      <div className="login-box" style={{ color: "#032445" }}>
-        <h2>¡Bienvenido a COEVIA! Inicia sesión</h2>
+      {/* Contenedor del formulario */}
+      <div className="login-content">
+        {/* Caja principal */}
+        <div className="login-box">
+          <h2>Inicia sesión en COEVIA</h2>
 
-        {/* Selector de perfil */}
-        <div className="perfil-selector">
-          <label>Tipo de Perfil</label>
-          <div className="perfil-buttons">
-            {["Docente", "Estudiante", "Administrador"].map((tipo) => (
-              <button
-                key={tipo}
-                className={perfil === tipo ? "active" : ""}
-                onClick={() => setPerfil(tipo)}
-              >
-                {tipo}
-              </button>
-            ))}
+          {/* Selector de perfil */}
+          <div className="perfil-selector">
+            <label>Tipo de Perfil</label>
+            <div className="perfil-buttons">
+              {["Docente", "Estudiante", "Administrador"].map((tipo) => (
+                <button
+                  key={tipo}
+                  className={perfil === tipo ? "active" : ""}
+                  onClick={() => setPerfil(tipo)}
+                >
+                  {tipo}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* Inputs */}
-        <div className="form-group">
-          <input
-            value={correo}
-            onChange={(e) => setCorreo(e.target.value)}
-            placeholder="Usuario / Correo Institucional"
-          />
-          <input
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            type="password"
-            placeholder="Contraseña"
-          />
-        </div>
+          {/* Inputs */}
+          <div className="form-group">
+            <input
+              value={correo}
+              onChange={(e) => setCorreo(e.target.value)}
+              placeholder="Usuario / Correo Institucional"
+            />
+            <input
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              type="password"
+              placeholder="Contraseña"
+            />
+          </div>
 
-        {/* Links */}
-        <p className="forgot" style={{ color: "blue" }}>
-          <a href="#">¿Olvidaste tu contraseña?</a>
-        </p>
+          {/* Links */}
+          <p className="forgot">
+            <a href="#">¿Olvidaste tu contraseña?</a>
+          </p>
 
-        {error && <div className="error">{error}</div>}
+          {error && <div className="error">{error}</div>}
 
-        <div style={{ display: "flex", gap: 8 }}>
-          {/* Botón ingresar */}
-          <button className="login-btn" onClick={handleLogin}>
-            Ingresar
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            {/* Botón ingresar */}
+            <button className="login-btn" onClick={handleLogin}>
+              Ingresar
+            </button>
 
-          {/* Botón para ir a registro */}
-          <button
-            className="register-btn"
-            onClick={() => navigate("/register")}
-          >
-            Registrarse
-          </button>
+            {/* Botón para ir a registro */}
+            <button
+              className="register-btn"
+              onClick={() => navigate("/register")}
+            >
+              Registrarse
+            </button>
+          </div>
         </div>
       </div>
     </div>

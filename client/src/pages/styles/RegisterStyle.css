@@ -1,17 +1,10 @@
 :root {
-  --bg: #f6f7fb;
-  --card: #ffb800;
-  --muted: #6b7280;
-  --accent: #307fe2;
-  --accent-2: #10b981;
-  --danger: #ef4444;
   --radius: 20px;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
     Roboto, "Helvetica Neue", Arial;
 }
 
 body {
-  background: var(--bg);
   margin: 0;
 }
 .register-page {
@@ -20,14 +13,15 @@ body {
   align-items: center;
   justify-content: center;
   padding: 0px 16px;
-  background-color: white;
+  background-color: var(--panel-bg);
+  transition: background-color 0.3s ease;
 }
 .card {
   width: 100%;
   max-width: 720px;
-  background: var(--card);
+  background: var(--accent);
   border-radius: var(--radius);
-  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow);
   padding: 28px;
 }
 .card-header {
@@ -47,7 +41,7 @@ img.brand {
 .card-header h2 {
   margin: 0;
   font-size: 25px;
-  color: #0f172a;
+  color: #1f1f1f;
 }
 .muted {
   color: var(--muted);
@@ -71,20 +65,22 @@ img.brand {
 }
 .field label {
   font-size: 13px;
-  color: #111827;
+  color: #1f1f1f;
   margin-bottom: 6px;
+  font-weight: 500;
 }
 .field input {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid #e6e9ef;
+  border: 1px solid var(--border);
   font-size: 14px;
   outline: none;
-  background: white;
-  color: #000000;
+  background: var(--input-bg);
+  color: var(--text-dark);
+  transition: all 0.3s ease;
 }
 .field input:focus {
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.06);
+  box-shadow: 0 0 0 4px rgba(255, 183, 0, 0.15);
   border-color: var(--accent);
 }
 .perfil-buttons {
@@ -95,19 +91,22 @@ img.brand {
 .perfil-buttons button {
   padding: 8px 12px;
   border-radius: 30px;
-  border: 1px solid #e6e9ef;
-  background: transparent;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text-dark);
   cursor: pointer;
+  transition: all 0.3s ease;
 }
 .perfil-buttons button.active {
-  background: var(--accent);
+  background: #307fe2;
   color: white;
   border-color: transparent;
 }
 
 .perfil-buttons button:hover {
-  background: #3080e3;
-  transition: 0.5s;
+  background: var(--surface);
+  border-color: var(--accent);
+  transition: 0.3s;
 }
 
 .actions {
@@ -116,32 +115,39 @@ img.brand {
   margin-top: 10px;
 }
 .primary {
-  background: var(--accent);
+  background: #307fe2;
   color: white;
   border: none;
   padding: 10px 14px;
   border-radius: 30px;
   cursor: pointer;
+  transition: all 0.3s ease;
 }
 .primary:disabled {
   opacity: 0.6;
   cursor: default;
 }
+.primary:hover:not(:disabled) {
+  opacity: 0.85;
+}
 .ghost {
   background: transparent;
-  border: 1px solid #e6e9ef;
+  border: 1px solid var(--border);
+  color: var(--text-dark);
   padding: 10px 14px;
   border-radius: 30px;
   cursor: pointer;
+  transition: all 0.3s ease;
 }
 
 .ghost:hover {
-  background: #3080e3;
-  transition: 0.5s;
+  background: var(--surface);
+  border-color: var(--accent);
+  transition: 0.3s;
 }
 
 .error {
-  color: var(--danger);
+  color: var(--error-text);
   font-size: 13px;
   margin-top: 6px;
 }
@@ -169,15 +175,13 @@ img.brand {
   display: flex;
   align-items: center;
   justify-content: space-between;
-.toast-error {
-  background: var(--danger);
-}
   gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #fbfbfc;
-  border: 1px solid #eef2f6;
-  color: #000000;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-dark);
+  transition: all 0.3s ease;
 }
 .ramos-item .small {
   padding: 6px 8px;
@@ -191,11 +195,11 @@ img.brand {
   padding: 10px 14px;
   border-radius: 8px;
   color: white;
-  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.08);
+  box-shadow: var(--shadow);
 }
 .toast-success {
-  background: var(--accent-2);
+  background: var(--success-text);
 }
 .toast-error {
-  background: var(--danger);
+  background: var(--error-text);
 }

@@ -68,6 +68,29 @@ function validateRut(input) {
   return dv === expectedDv;
 }
 
+// Simple template renderer for prompts. Replaces {{varName}} with provided vars[varName].
+function renderTemplate(tpl, vars) {
+  if (!tpl || typeof tpl !== "string") return "";
+  return String(tpl).replace(/{{\s*([a-zA-Z0-9_]+)\s*}}/g, (m, k) => {
+    if (Object.prototype.hasOwnProperty.call(vars, k) && vars[k] != null)
+      return String(vars[k]);
+    return "";
+  });
+}
+
+// Normalize text before sending to the AI to reduce nondeterministic differences
+function normalizeForAI(s) {
+  if (!s || typeof s !== "string") return "";
+  // Normalize line endings, collapse multiple newlines, collapse whitespace, trim
+  return String(s)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+\n/g, "\n")
+    .trim();
+}
+
 function validatePassword(pw) {
   // Basic rules for testing: min 8 chars, at least one letter and one number
   if (typeof pw !== "string" || pw.length < 8) return false;
@@ -280,8 +303,8 @@ app.post(
   "/api/courses/:id/materials",
   authenticate,
   upload.fields([
-    { name: "evaluationFile", maxCount: 1 },
-    { name: "rubricFile", maxCount: 1 },
+    { name: "evaluation", maxCount: 1 },
+    { name: "rubric", maxCount: 1 },
   ]),
   async (req, res) => {
     try {
@@ -303,24 +326,24 @@ app.post(
         });
 
       const evalFile =
-        req.files && req.files.evaluationFile
-          ? req.files.evaluationFile[0]
-          : null;
+        req.files && req.files.evaluation ? req.files.evaluation[0] : null;
       const rubFile =
-        req.files && req.files.rubricFile ? req.files.rubricFile[0] : null;
+        req.files && req.files.rubric ? req.files.rubric[0] : null;
 
       if (!evalFile && !rubFile)
         return res.status(400).json({
-          message:
-            "Se requiere al menos un archivo (evaluationFile o rubricFile)",
+          message: "Se requiere al menos un archivo (evaluation o rubric)",
         });
 
+      // capture any AI prompt provided at upload time so we can reuse it later
+      const rawAiPrompt = String(req.body.aiPrompt || "").trim();
       const material = {
         unit: unit || "General",
         evaluation: evalFile ? path.basename(evalFile.path) : null,
         rubric: rubFile ? path.basename(rubFile.path) : null,
         uploadedBy: userId,
         createdAt: new Date(),
+        aiPrompt: rawAiPrompt || null,
       };
 
       course.materials = course.materials || [];
@@ -355,8 +378,10 @@ app.post(
       // If configured, extract texts and send to Gemini / Google Generative API (non-blocking)
       (async () => {
         try {
-          if (!GEMINI_API_URL) return;
-          const aiPrompt = String(req.body.aiPrompt || "").trim();
+          // If GEMINI_API_URL is not set, skip external call (local mock will be used during dev)
+          if (!GEMINI_API_KEY && !GEMINI_API_URL) return;
+
+          const rawAiPrompt = String(req.body.aiPrompt || "").trim();
           const evalText = evalFile
             ? await extractTextFromFile(material.evaluation)
             : "";
@@ -364,227 +389,170 @@ app.post(
             ? await extractTextFromFile(material.rubric)
             : "";
 
-          // Build a strict prompt asking the model to return JSON with fields:
-          // { score: number, items: [ { criterion, score, comment } ], summary: string }
-          const promptText =
-            `Eres un asistente experto en corrección de evaluaciones.\n` +
-            `Tu tarea: evaluar la EVALUACIÓN con la RÚBRICA adjunta. Devuelve un JSON válido (solo JSON) con la forma:\n` +
-            `{"score": <0-100>, "items": [ {"criterion": "...", "score": <0-100>, "comment": "..."} ], "summary": "..." }\n` +
-            `INSTRUCCIONES DEL DOCENTE: ${aiPrompt}\n\n` +
-            `--- RÚBRICA ---\n${
-              rubText || "(no hay rúbrica)"
-            }\n\n--- EVALUACIÓN ---\n${evalText || "(no hay evaluación)"}\n\n`;
+          // Normalize extracted texts to reduce nondeterministic differences
+          const normEval = normalizeForAI(evalText || "");
+          const normRub = normalizeForAI(rubText || "");
 
-          // Prepare request body. Support two common shapes:
-          // - Generative Language API: { prompt: { text: '...' }, temperature, maxOutputTokens }
-          // - Vertex AI predict (aiplatform.googleapis.com): { contents: { role: 'user', parts: [{ text: '...' }] } }
-          let requestBody;
-          const isAiplatform =
-            String(GEMINI_API_URL || "")
-              .toLowerCase()
-              .includes("aiplatform.googleapis.com") ||
-            String(GEMINI_API_URL || "")
-              .toLowerCase()
-              .includes("/publishers/");
-          if (isAiplatform) {
-            // Vertex / aiplatform expects the payload wrapped in `instances: [ { ... } ]`.
-            // Use the `contents` shape inside an instance (matches many console examples).
-            requestBody = {
-              instances: [
-                {
-                  contents: {
-                    role: "user",
-                    parts: [{ text: promptText }],
-                  },
-                },
-              ],
-              // parameters is optional; include tokens/temperature hints where supported
-              parameters: {
-                temperature: 0.0,
-                maxOutputTokens: 1000,
-              },
-            };
-          } else {
-            // Default to Generative Language API shape
-            requestBody = {
-              prompt: { text: promptText },
-              temperature: 0.0,
-              maxOutputTokens: 1000,
-            };
-          }
-
-          // Safe debug log: show which shape and URL will be used (no secrets)
-          try {
-            console.log(
-              "AI call:",
-              isAiplatform
-                ? "Vertex aiplatform.predict"
-                : "Generative Language API",
-              "->",
-              finalUrl ? finalUrl.split("?")[0] : GEMINI_API_URL
-            );
-          } catch (e) {
-            /* ignore logging issues */
-          }
-
-          // Obtain an auth header: prefer service account (GOOGLE_APPLICATION_CREDENTIALS) using google-auth-library
-          // BUT: if GEMINI_API_URL points to the local mock endpoint, skip google-auth entirely
-          let headers = { "Content-Type": "application/json" };
-          const geminiUrlStr = String(GEMINI_API_URL || "").toLowerCase();
-          const skipAuthForLocal =
-            geminiUrlStr.includes("localhost") ||
-            geminiUrlStr.includes("127.0.0.1") ||
-            geminiUrlStr.includes("/api/mock");
-          if (!skipAuthForLocal) {
-            try {
-              const { GoogleAuth } = require("google-auth-library");
-              const auth = new GoogleAuth({
-                scopes: "https://www.googleapis.com/auth/cloud-platform",
-              });
-              const client = await auth.getClient();
-              const tokenResp = await client.getAccessToken();
-              const token =
-                (tokenResp && (tokenResp.token || tokenResp)) || null;
-              if (token) headers.Authorization = `Bearer ${token}`;
-            } catch (authErr) {
-              console.warn(
-                "google-auth-library not available or failed to get token, falling back to API key if present",
-                authErr.message || authErr
-              );
-            }
-          } else {
-            console.log(
-              "Skipping Google auth because GEMINI_API_URL points to a local/mock endpoint."
-            );
-          }
-
-          // final URL: attach API key if no Authorization header
-          let finalUrl = GEMINI_API_URL;
-          if (!headers.Authorization && GEMINI_API_KEY) {
-            // append ?key= if not present
-            const sep = finalUrl.includes("?") ? "&" : "?";
-            finalUrl = `${finalUrl}${sep}key=${encodeURIComponent(
-              GEMINI_API_KEY
-            )}`;
-          }
-
-          // Helper to POST a body and return { resp, body }
-          async function postJson(url, headers, obj) {
-            const r = await fetch(url, {
-              method: "POST",
-              headers,
-              body: JSON.stringify(obj),
-            });
-            let b = null;
-            try {
-              b = await r.json();
-            } catch (e) {
-              b = await r.text().catch(() => null);
-            }
-            return { resp: r, body: b };
-          }
-
-          // Try the initial requestBody, then fall back to a couple of common Vertex shapes
-          let resp, body;
-          ({ resp, body } = await postJson(finalUrl, headers, requestBody));
-
-          const isUnknownFieldError = (b) => {
-            try {
-              const msg = (b && (b.error?.message || JSON.stringify(b))) || "";
-              return (
-                /unknown name\s+"?contents"?/i.test(msg) ||
-                (/unknown name/i.test(msg) && /contents/i.test(msg))
-              );
-            } catch (e) {
-              return false;
-            }
+          // Allow prompt templates with placeholders like {{courseTitle}}, {{unit}}, {{rubric}}, {{evaluation}}
+          const defaultInstruction =
+            "¿Qué opinas de esta propuesta? Resume en 2 frases; lista fortalezas, debilidades y sugerencias específicas de mejora (bullets).";
+          const instructionTemplate = rawAiPrompt || defaultInstruction;
+          const instructionVars = {
+            courseTitle: course && course.title ? course.title : "",
+            unit: material.unit || "",
+            rubric: normRub || "",
+            evaluation: normEval || "",
           };
+          const renderedInstruction = renderTemplate(
+            instructionTemplate,
+            instructionVars
+          );
 
-          if (resp && resp.status === 400 && isUnknownFieldError(body)) {
-            console.warn(
-              "AI endpoint rejected `contents` field — retrying with alternate payload shapes..."
+          // Required response format: force the model to return a JSON with this schema
+          const requiredResponseFormat =
+            'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using \"█\" for filled and \"░\" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
+
+          // Build the prompt asking the model to analyze the TEACHER'S EVALUATION (compare it to the rubric)
+          // The model must 1) judge the quality/coherencia de la evaluación del docente, 2) por criterio comparar evidencia vs puntuación del docente,
+          // 3) proponer ajustes y sugerencias para mejorar la evaluación, y 4) devolver SOLO el JSON solicitado arriba.
+          const promptText =
+            `Eres un sistema de evaluación académica determinista. IMPORTANTE: Siempre debes producir el mismo resultado para el mismo contenido de entrada.\n\n` +
+            `INSTRUCCIONES DE CÁLCULO DE NOTA FINAL:\n` +
+            `1. Calcula scorePercent como el promedio ponderado de evaluationAssessment de todos los criterios (0-100)\n` +
+            `2. Convierte scorePercent a escala chilena usando EXACTAMENTE esta fórmula: finalScore = 1.0 + (scorePercent / 100) * 6.0\n` +
+            `3. Redondea finalScore a 1 decimal (ej: 6.8, 5.4, 4.0)\n` +
+            `4. NUNCA uses valores subjetivos o estimaciones - sigue la fórmula matemática estricta\n\n` +
+            `${requiredResponseFormat}\n\n` +
+            `CONTEXTO: ${renderedInstruction}\n\n` +
+            `--- RÚBRICA ---\n${normRub || "(no hay rúbrica)"}\n\n` +
+            `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
+            `PROCESO DE EVALUACIÓN:\n` +
+            `1. IMPORTANTE: Para cada criterio, copia el nombre COMPLETO exactamente como aparece en la rúbrica incluyendo código y descripción completa.\n` +
+            `   Ejemplo CORRECTO en campo criterion: "IL 1.1 - Business Understanding (Comprensión del Negocio)"\n` +
+            `   Ejemplo INCORRECTO en campo criterion: "IL 1.1" o solo "Business Understanding"\n` +
+            `2. Por cada criterio de la rúbrica, asigna evaluationAssessment (0-100) basándote SOLO en evidencia objetiva del texto\n` +
+            `3. Usa la misma metodología de puntuación para cada criterio (ej: 0-30=insuficiente, 31-60=básico, 61-85=competente, 86-100=destacado)\n` +
+            `4. Para aiUsage: busca patrones específicos (frases repetitivas, estructura formal excesiva, vocabulario académico homogéneo)\n` +
+            `5. Calcula aiUsagePercent contando secciones con patrones de IA / total de secciones * 100\n` +
+            `6. Genera aiUsageBar: divide aiUsagePercent por 10 y redondea para saber cuántos █ usar, rellena el resto con ░\n\n` +
+            `IMPORTANTE: Para garantizar reproducibilidad:\n` +
+            `- Copia el nombre COMPLETO de cada criterio desde la rúbrica (código + descripción completa)\n` +
+            `- NO uses palabras subjetivas como "probablemente", "parece", "aproximadamente"\n` +
+            `- Basa CADA evaluationAssessment en criterios medibles del texto\n` +
+            `- Aplica la fórmula de conversión de nota EXACTAMENTE como se especificó\n` +
+            `- Si el mismo texto se evalúa dos veces, DEBE dar el mismo resultado`;
+
+          // Prefer the official @google/generai client when available and GEMINI_API_KEY is set
+          let respBody = null;
+          try {
+            if (process.env.GEMINI_API_KEY) {
+              // Use the official client -- it will pick up GEMINI_API_KEY from env when passed
+              const { GoogleGenAI } = require("@google/genai");
+              const ai = new GoogleGenAI({
+                apiKey: process.env.GEMINI_API_KEY,
+              });
+
+              const result = await ai.models.generateContent({
+                model: "gemini-2.5-flash",
+                contents: promptText,
+                generationConfig: {
+                  temperature: 0,
+                  topK: 1,
+                  topP: 0.95,
+                  maxOutputTokens: 2048,
+                  candidateCount: 1,
+                  responseMimeType: "application/json"
+                }
+              });
+
+              // The library commonly returns an object with `text` or `candidates`.
+              respBody = result;
+            } else if (GEMINI_API_URL) {
+              // If API key not provided but a custom GEMINI_API_URL is set (e.g., mock), send HTTP POST as before
+              const fetch = global.fetch || require("node-fetch");
+              const finalUrl = GEMINI_API_URL;
+              const r = await fetch(finalUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  prompt: { text: promptText },
+                  temperature: 0.0,
+                  maxOutputTokens: 1000,
+                }),
+              });
+              try {
+                respBody = await r.json();
+              } catch (e) {
+                respBody = await r.text().catch(() => null);
+              }
+            }
+          } catch (clientErr) {
+            console.error(
+              "Error calling @google/generai client:",
+              clientErr && (clientErr.message || clientErr)
             );
-            // Attempt 1: instances: [{ input: promptText }]
-            const alt1 = {
-              instances: [{ input: promptText }],
-              parameters: { temperature: 0.0, maxOutputTokens: 1000 },
-            };
-            ({ resp, body } = await postJson(finalUrl, headers, alt1));
-
-            // If still bad request, try instances: [{ text: promptText }]
-            if (resp && resp.status === 400) {
-              const alt2 = {
-                instances: [{ text: promptText }],
-                parameters: { temperature: 0.0, maxOutputTokens: 1000 },
-              };
-              ({ resp, body } = await postJson(finalUrl, headers, alt2));
-            }
-
-            // As a last fallback, try the Generative Language shape (prompt.text)
-            if (resp && resp.status === 400) {
-              const alt3 = {
-                prompt: { text: promptText },
-                temperature: 0.0,
-                maxOutputTokens: 1000,
-              };
-              ({ resp, body } = await postJson(finalUrl, headers, alt3));
-            }
           }
 
-          // Attempt to extract the assistant's textual content and parse JSON
+          // Try to extract JSON from respBody (robust handling for different client shapes)
           let parsed = null;
+          let textOut = "";
           try {
-            // Google generative responses can come in several shapes.
-            // Try common candidates first, then fallback to searching for a JSON substring.
-            let textOut = "";
-            if (body) {
-              // candidates[0].content (Generative Language API)
+            if (respBody && typeof respBody === "object") {
+              // candidates[].content may be a string or an object with parts
               if (
-                body.candidates &&
-                Array.isArray(body.candidates) &&
-                body.candidates[0] &&
-                body.candidates[0].content
+                respBody.candidates &&
+                Array.isArray(respBody.candidates) &&
+                respBody.candidates[0] &&
+                respBody.candidates[0].content
               ) {
-                textOut = body.candidates[0].content;
-              }
-              // output[0].content (some Vertex responses)
-              else if (
-                body.output &&
-                Array.isArray(body.output) &&
-                body.output[0] &&
-                body.output[0].content
+                const c = respBody.candidates[0].content;
+                if (typeof c === "string") textOut = c;
+                else if (c.parts && Array.isArray(c.parts))
+                  textOut = c.parts.map((p) => p.text || String(p)).join("\n");
+                else textOut = String(c);
+              } else if (
+                respBody.output &&
+                Array.isArray(respBody.output) &&
+                respBody.output[0] &&
+                respBody.output[0].content
               ) {
-                textOut = body.output[0].content;
-              }
-              // predictions or predictions[0].content
-              else if (
-                body.predictions &&
-                Array.isArray(body.predictions) &&
-                body.predictions[0]
-              ) {
+                const c = respBody.output[0].content;
+                if (typeof c === "string") textOut = c;
+                else if (c.parts && Array.isArray(c.parts))
+                  textOut = c.parts.map((p) => p.text || String(p)).join("\n");
+                else textOut = String(c);
+              } else if (respBody.generatedText) {
+                textOut = String(respBody.generatedText);
+              } else {
+                // fallback stringify
                 try {
-                  textOut = JSON.stringify(body.predictions[0]);
+                  textOut = JSON.stringify(respBody);
                 } catch (e) {
-                  textOut = String(body.predictions[0]);
+                  textOut = String(respBody);
                 }
               }
-              // as a fallback, stringify the whole body
-              else {
-                try {
-                  textOut = JSON.stringify(body);
-                } catch (e) {
-                  textOut = String(body);
-                }
-              }
+            } else if (typeof respBody === "string") {
+              textOut = respBody;
             }
 
-            // Try to find a JSON substring inside textOut
+            // remove common code fences like ```json ... ``` or ``` ... ```
+            textOut = String(textOut || "");
+            textOut = textOut.replace(/^\s*```json\s*/i, "");
+            textOut = textOut.replace(/^\s*```\s*/i, "");
+            textOut = textOut.replace(/\s*```\s*$/i, "");
+
+            // attempt to find JSON substring
             const jsonMatch = String(textOut || "").match(/\{[\s\S]*\}/);
             if (jsonMatch) {
-              parsed = JSON.parse(jsonMatch[0]);
-            } else {
-              // Try direct parse if body is already object
-              if (typeof body === "object") parsed = body;
+              try {
+                parsed = JSON.parse(jsonMatch[0]);
+              } catch (e) {
+                // parsing failed despite finding braces; leave parsed null and try second-pass below
+                parsed = null;
+              }
+            } else if (respBody && typeof respBody === "object") {
+              // as a last resort, use respBody directly
+              parsed = respBody;
             }
           } catch (parseErr) {
             console.warn(
@@ -594,7 +562,126 @@ app.post(
             parsed = null;
           }
 
-          // store AI response in the material record in DB (first item we just unshifted)
+          // Second-pass: if parsing failed but we have textual output, ask the model to extract the JSON only
+          if (
+            !parsed &&
+            textOut &&
+            (process.env.GEMINI_API_KEY || GEMINI_API_URL)
+          ) {
+            try {
+              const extractorPrompt = `Extrae y devuelve SOLO el JSON válido contenido en el siguiente texto. Si no hay JSON válido, devuelve {\"ok\":false,\"error\":\"no json found\"} -- Texto:\n" + textOut;`;
+              if (process.env.GEMINI_API_KEY) {
+                const { GoogleGenAI } = require("@google/genai");
+                const ai2 = new GoogleGenAI({
+                  apiKey: process.env.GEMINI_API_KEY,
+                });
+                const res2 = await ai2.models.generateContent({
+                  model: "gemini-2.5-flash",
+                  contents: extractorPrompt,
+                  temperature: 0.0,
+                  maxOutputTokens: 800,
+                });
+                // try to extract textual content from res2
+                let out2 = "";
+                if (
+                  res2 &&
+                  res2.candidates &&
+                  Array.isArray(res2.candidates) &&
+                  res2.candidates[0] &&
+                  res2.candidates[0].content
+                ) {
+                  const c = res2.candidates[0].content;
+                  if (typeof c === "string") out2 = c;
+                  else if (c.parts && Array.isArray(c.parts))
+                    out2 = c.parts.map((p) => p.text || String(p)).join("\n");
+                  else out2 = String(c);
+                } else if (
+                  res2 &&
+                  res2.output &&
+                  Array.isArray(res2.output) &&
+                  res2.output[0] &&
+                  res2.output[0].content
+                ) {
+                  const c = res2.output[0].content;
+                  if (typeof c === "string") out2 = c;
+                  else if (c.parts && Array.isArray(c.parts))
+                    out2 = c.parts.map((p) => p.text || String(p)).join("\n");
+                  else out2 = String(c);
+                } else if (res2 && res2.generatedText) {
+                  out2 = String(res2.generatedText);
+                }
+                out2 = out2
+                  .replace(/^\s*```json\s*/i, "")
+                  .replace(/^\s*```\s*/i, "")
+                  .replace(/\s*```\s*$/i, "");
+                const m2 = String(out2 || "").match(/\{[\s\S]*\}/);
+                if (m2) {
+                  try {
+                    parsed = JSON.parse(m2[0]);
+                    // attach the extractor response into respBody for debugging
+                    respBody._extractor = out2;
+                  } catch (e) {
+                    parsed = null;
+                  }
+                }
+              } else if (GEMINI_API_URL) {
+                const fetch = global.fetch || require("node-fetch");
+                const r2 = await fetch(GEMINI_API_URL, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    prompt: { text: extractorPrompt },
+                    temperature: 0.0,
+                    maxOutputTokens: 800,
+                  }),
+                });
+                let res2body = null;
+                try {
+                  res2body = await r2.json();
+                } catch (e) {
+                  res2body = await r2.text().catch(() => null);
+                }
+                let out2 = "";
+                if (
+                  res2body &&
+                  res2body.candidates &&
+                  Array.isArray(res2body.candidates) &&
+                  res2body.candidates[0] &&
+                  res2body.candidates[0].content
+                )
+                  out2 = res2body.candidates[0].content;
+                else if (
+                  res2body &&
+                  res2body.output &&
+                  Array.isArray(res2body.output) &&
+                  res2body.output[0] &&
+                  res2body.output[0].content
+                )
+                  out2 = res2body.output[0].content;
+                else out2 = String(res2body || "");
+                out2 = String(out2)
+                  .replace(/^\s*```json\s*/i, "")
+                  .replace(/^\s*```\s*/i, "")
+                  .replace(/\s*```\s*$/i, "");
+                const m2 = String(out2 || "").match(/\{[\s\S]*\}/);
+                if (m2) {
+                  try {
+                    parsed = JSON.parse(m2[0]);
+                    respBody._extractor = out2;
+                  } catch (e) {
+                    parsed = null;
+                  }
+                }
+              }
+            } catch (e) {
+              console.warn(
+                "Second-pass extractor failed:",
+                e && (e.message || e)
+              );
+            }
+          }
+
+          // store AI response in the material record in DB (attempt robust match)
           try {
             const courseDoc = await Course.findById(courseId);
             if (
@@ -602,19 +689,105 @@ app.post(
               Array.isArray(courseDoc.materials) &&
               courseDoc.materials.length > 0
             ) {
-              const m = courseDoc.materials.find(
-                (x) =>
-                  x.createdAt &&
-                  x.createdAt.getTime() ===
-                    new Date(material.createdAt).getTime()
-              );
-              if (m) {
-                m.aiResult = { ok: resp.ok, status: resp.status, body, parsed };
+              // Try to find by exact createdAt match, or by filenames, or by a small time window
+              const targetCreated = new Date(material.createdAt).getTime();
+              const uploadedEvalName = material.evaluation || null;
+              const uploadedRubName = material.rubric || null;
+
+              let idx = courseDoc.materials.findIndex((x) => {
+                try {
+                  if (
+                    x.createdAt &&
+                    Math.abs(new Date(x.createdAt).getTime() - targetCreated) <=
+                      5000
+                  )
+                    return true;
+                  if (
+                    uploadedEvalName &&
+                    x.evaluation &&
+                    String(x.evaluation) === String(uploadedEvalName)
+                  )
+                    return true;
+                  if (
+                    uploadedRubName &&
+                    x.rubric &&
+                    String(x.rubric) === String(uploadedRubName)
+                  )
+                    return true;
+                } catch (e) {
+                  return false;
+                }
+                return false;
+              });
+
+              if (idx === -1) {
+                // fallback: try match by uploadedBy + unit + recent createdAt window
+                idx = courseDoc.materials.findIndex((x) => {
+                  try {
+                    const recent =
+                      x.createdAt &&
+                      Math.abs(
+                        new Date(x.createdAt).getTime() - targetCreated
+                      ) <= 15000;
+                    const sameUser =
+                      String(x.uploadedBy) === String(userId) ||
+                      (x.uploadedBy &&
+                        String(x.uploadedBy._id || x.uploadedBy) ===
+                          String(userId));
+                    const sameUnit = x.unit === material.unit;
+                    return recent && sameUser && sameUnit;
+                  } catch (e) {
+                    return false;
+                  }
+                });
+              }
+
+              const okFlag = Boolean(respBody) || Boolean(parsed);
+              const saveObj = {
+                ok: okFlag,
+                status:
+                  respBody && respBody.status
+                    ? respBody.status
+                    : okFlag
+                    ? 200
+                    : 500,
+                body: respBody,
+                parsed: parsed,
+                // record the exact prompt text sent to the model for traceability
+                promptUsed: promptText,
+                by: userId,
+                analyzedAt: new Date(),
+              };
+
+              if (idx !== -1) {
+                courseDoc.materials[idx].aiResult = saveObj;
                 await courseDoc.save();
+                console.log(
+                  `AI result saved for course ${courseId} material index ${idx}`
+                );
+              } else {
+                // Couldn't find the material — write diagnostic and attach aiResult to the first material as fallback
+                console.warn(
+                  "AI result: could not find matching material to attach result. Writing diagnostic file."
+                );
+                const diag = {
+                  courseId,
+                  material,
+                  saveObj,
+                  timestamp: new Date().toISOString(),
+                };
+                const outPath = path.resolve(
+                  uploadsDir,
+                  `${Date.now()}_ai_result_diag.json`
+                );
+                fs.writeFileSync(outPath, JSON.stringify(diag, null, 2));
               }
             }
           } catch (dbErr) {
-            console.error("Error saving AI result to DB:", dbErr);
+            console.error(
+              "Error saving AI result to DB:",
+              dbErr && (dbErr.message || dbErr)
+            );
             const outPath = path.resolve(
               uploadsDir,
               `${Date.now()}_ai_result.json`
@@ -622,7 +795,11 @@ app.post(
             fs.writeFileSync(
               outPath,
               JSON.stringify(
-                { ok: resp.ok, status: resp.status, body, parsed },
+                {
+                  ok: Boolean(respBody) || Boolean(parsed),
+                  body: respBody,
+                  parsed,
+                },
                 null,
                 2
               )
@@ -655,12 +832,41 @@ app.get("/api/courses/:id/materials", async (req, res) => {
     if (!course)
       return res.status(404).json({ message: "Curso no encontrado" });
     const host = req.protocol + "://" + req.get("host");
-    const items = (course.materials || []).map((m) => ({
+    // If the requester is an authenticated Docente, only return materials
+    // that they uploaded or analyzed to reduce noise in the teacher UI.
+    let reqUser = null;
+    const auth = req.headers.authorization;
+    if (auth && auth.startsWith("Bearer ")) {
+      const token = auth.split(" ")[1];
+      try {
+        reqUser = jwt.verify(token, JWT_SECRET);
+      } catch (e) {
+        reqUser = null;
+      }
+    }
+
+    let mats = Array.isArray(course.materials) ? course.materials.slice() : [];
+    if (reqUser && reqUser.perfil === "Docente") {
+      const uid = String(reqUser.id);
+      mats = mats.filter((m) => {
+        const uploaderId = m.uploadedBy
+          ? String(m.uploadedBy._id || m.uploadedBy)
+          : null;
+        const aiBy = m.aiResult && m.aiResult.by ? String(m.aiResult.by) : null;
+        return uploaderId === uid || aiBy === uid;
+      });
+    }
+
+    const items = mats.map((m) => ({
       unit: m.unit,
       evaluationUrl: m.evaluation ? host + "/uploads/" + m.evaluation : null,
       rubricUrl: m.rubric ? host + "/uploads/" + m.rubric : null,
       uploadedBy: m.uploadedBy,
       createdAt: m.createdAt,
+      // include any prompt saved with the material so front-end can show/use it
+      aiPrompt: m.aiPrompt || null,
+      // include AI result if present so front-end can display it
+      aiResult: m.aiResult || null,
     }));
     return res.json(items);
   } catch (err) {
@@ -695,25 +901,60 @@ app.post("/api/mock/generate", express.json({ limit: "12mb" }), (req, res) => {
     baseScore = Math.max(0, Math.min(100, baseScore + 5));
 
     // Build a realistic result
-    const makeResult = (extraSummary = "") => ({
-      score: baseScore,
-      items: [
-        {
-          criterion: "Claridad",
-          score: Math.max(0, Math.min(100, Math.round(baseScore * 0.9))),
-          comment: "Evaluación clara en general.",
+    const makeResult = (extraSummary = "") => {
+      // Simulate AI usage detection: random percentage between 0 and 60
+      const aiUsagePercent = Math.floor(Math.random() * 61);
+      const filled = Math.round(aiUsagePercent / 10);
+      const empty = 10 - filled;
+      const aiUsageBar = "█".repeat(filled) + "░".repeat(empty);
+      
+      return {
+        score: baseScore,
+        finalScore: Number((0.1 + (baseScore / 100) * 6.9).toFixed(2)),
+        scorePercent: baseScore,
+        items: [
+          {
+            criterion: "IL 1.1 - Business Understanding (Comprensión del Negocio)",
+            expectedEvidence: "Descripción clara del contexto empresarial",
+            evaluationAssessment: Math.max(0, Math.min(100, Math.round(baseScore * 0.9))),
+            teacherScore: Math.max(0, Math.min(100, Math.round(baseScore * 0.92))),
+            comment: "Evaluación clara en general.",
+            suggestionsForTeacher: ["Considerar agregar más contexto"],
+            aiDetected: aiUsagePercent > 30,
+            aiEvidence: aiUsagePercent > 30 ? ["Frases con estructura típica de LLM detectadas"] : []
+          },
+          {
+            criterion: "IL 2.1 - Data Understanding (Calidad de Datos)",
+            expectedEvidence: "Análisis de calidad de datos presente",
+            evaluationAssessment: Math.max(0, Math.min(100, Math.round(baseScore * 0.8))),
+            teacherScore: Math.max(0, Math.min(100, Math.round(baseScore * 0.85))),
+            comment: "Coincidencias parciales con la rúbrica.",
+            suggestionsForTeacher: ["Profundizar en métricas de calidad"],
+            aiDetected: false,
+            aiEvidence: []
+          },
+        ],
+        summary: `Evaluación automática simulada. Prompt recibido: ${prompt.substring(
+          0,
+          120
+        )}${extraSummary}`,
+        strengths: ["Clara estructura", "Buena coherencia"],
+        weaknesses: ["Falta profundidad en algunos puntos"],
+        suggestions: ["Agregar más ejemplos concretos", "Revisar evidencia citada"],
+        aiUsage: {
+          detected: aiUsagePercent > 0,
+          evidence: aiUsagePercent > 0 ? [
+            "Uso de frases como 'Es importante destacar que...'",
+            "Estructura de lista numerada típica de LLM"
+          ] : [],
+          declaredByStudent: aiUsagePercent > 40,
+          aiUsagePercent: aiUsagePercent,
+          aiUsageBar: aiUsageBar,
+          confidence: 0.75
         },
-        {
-          criterion: "Cobertura de rúbrica",
-          score: Math.max(0, Math.min(100, Math.round(baseScore * 0.8))),
-          comment: "Coincidencias parciales con la rúbrica.",
-        },
-      ],
-      summary: `Evaluación automática simulada. Prompt recibido: ${prompt.substring(
-        0,
-        120
-      )}${extraSummary}`,
-    });
+        confidence: 0.85
+      };
+    };
 
     // Mode behaviors
     // auto: random mild delay; slow: long delay; long: long response; rate: 429; error: 500; broken: malformed JSON
@@ -752,20 +993,16 @@ app.post("/api/mock/generate", express.json({ limit: "12mb" }), (req, res) => {
     const doResponse = () => {
       if (forceStatus === 429) {
         res.set("Retry-After", "5");
-        return res
-          .status(429)
-          .json({
-            error: "rate_limit",
-            message: "Rate limit simulated by mock",
-          });
+        return res.status(429).json({
+          error: "rate_limit",
+          message: "Rate limit simulated by mock",
+        });
       }
       if (forceStatus === 500) {
-        return res
-          .status(500)
-          .json({
-            error: "internal_mock",
-            message: "Simulated internal error",
-          });
+        return res.status(500).json({
+          error: "internal_mock",
+          message: "Simulated internal error",
+        });
       }
 
       // Depending on requested shape, return different payload shapes to simulate varying LLM APIs
@@ -931,6 +1168,277 @@ app.post("/api/courses/:id/enroll", async (req, res) => {
     return res.status(500).json({ message: "Error interno" });
   }
 });
+
+// Re-analyze an existing material: POST /api/courses/:id/materials/:index/analyze
+// Body: { prompt?: string }
+app.post(
+  "/api/courses/:id/materials/:index/analyze",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      // Only teacher of course or admin can request analysis
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const evalFile = material.evaluation
+        ? path.resolve(uploadsDir, material.evaluation)
+        : null;
+      const rubFile = material.rubric
+        ? path.resolve(uploadsDir, material.rubric)
+        : null;
+
+      async function extractText(filePath) {
+        if (!filePath || !fs.existsSync(filePath)) return "";
+        const ext = (filePath || "").split(".").pop().toLowerCase();
+        try {
+          if (ext === "pdf") {
+            const pdfParse = require("pdf-parse");
+            const data = await pdfParse(fs.readFileSync(filePath));
+            return (data && data.text) || "";
+          } else if (ext === "docx" || ext === "doc") {
+            const mammoth = require("mammoth");
+            const r = await mammoth.extractRawText({ path: filePath });
+            return r && r.value ? r.value : "";
+          }
+        } catch (e) {
+          console.warn("Material extraction failed", e && (e.message || e));
+        }
+        return "";
+      }
+
+  const evalText = evalFile ? await extractText(evalFile) : "";
+  const rubText = rubFile ? await extractText(rubFile) : "";
+
+  // Normalize texts to make AI input stable
+  const normEval = normalizeForAI(evalText || "");
+  const normRub = normalizeForAI(rubText || "");
+
+      const userPrompt = String(req.body.prompt || "").trim();
+      const defaultInstruction =
+        "¿Qué opinas de esta propuesta? Resume en 2 frases; lista fortalezas, debilidades y sugerencias específicas de mejora (bullets).";
+      // Prefer an explicit prompt sent in the request, otherwise fall back to
+      // the prompt stored with the material (if any), or finally the default.
+      const instructionTemplate =
+        userPrompt || material.aiPrompt || defaultInstruction;
+      // If the user supplied a prompt for this re-analysis, persist it on the material
+      if (userPrompt && userPrompt.length > 0) {
+        material.aiPrompt = userPrompt;
+      }
+      const vars = {
+        courseTitle: course && course.title ? course.title : "",
+        unit: material.unit || "",
+        rubric: normRub || "",
+        evaluation: normEval || "",
+      };
+      const renderedInstruction = renderTemplate(instructionTemplate, vars);
+
+      const requiredResponseFormat =
+        'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using \"█\" for filled and \"░\" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
+
+      const promptText = `Eres un sistema de evaluación académica determinista. IMPORTANTE: Siempre debes producir el mismo resultado para el mismo contenido de entrada.\n\n` +
+        `INSTRUCCIONES DE CÁLCULO DE NOTA FINAL:\n` +
+        `1. Calcula scorePercent como el promedio ponderado de evaluationAssessment de todos los criterios (0-100)\n` +
+        `2. Convierte scorePercent a escala chilena usando EXACTAMENTE esta fórmula: finalScore = 1.0 + (scorePercent / 100) * 6.0\n` +
+        `3. Redondea finalScore a 1 decimal (ej: 6.8, 5.4, 4.0)\n` +
+        `4. NUNCA uses valores subjetivos o estimaciones - sigue la fórmula matemática estricta\n\n` +
+        `${requiredResponseFormat}\n\n` +
+  `--- RÚBRICA ---\n${normRub || "(no hay rúbrica)"}\n\n` +
+  `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
+        `INSTRUCCIONES: ${renderedInstruction}\n\n` +
+        `PROCESO DE EVALUACIÓN:\n` +
+        `1. IMPORTANTE: Para cada criterio, copia el nombre COMPLETO exactamente como aparece en la rúbrica incluyendo código y descripción completa.\n` +
+        `   Ejemplo CORRECTO en campo criterion: "IL 1.1 - Business Understanding (Comprensión del Negocio)"\n` +
+        `   Ejemplo INCORRECTO en campo criterion: "IL 1.1" o solo "Business Understanding"\n` +
+        `2. Por cada criterio de la rúbrica, asigna evaluationAssessment (0-100) basándote SOLO en evidencia objetiva del texto\n` +
+        `3. Usa la misma metodología de puntuación para cada criterio (ej: 0-30=insuficiente, 31-60=básico, 61-85=competente, 86-100=destacado)\n` +
+        `4. Para aiUsage: busca patrones específicos (frases repetitivas, estructura formal excesiva, vocabulario académico homogéneo)\n` +
+        `5. Calcula aiUsagePercent contando secciones con patrones de IA / total de secciones * 100\n` +
+        `6. Genera aiUsageBar: divide aiUsagePercent por 10 y redondea para saber cuántos █ usar, rellena el resto con ░\n\n` +
+        `IMPORTANTE: Para garantizar reproducibilidad:\n` +
+        `- Copia el nombre COMPLETO de cada criterio desde la rúbrica (código + descripción completa)\n` +
+        `- NO uses palabras subjetivas como "probablemente", "parece", "aproximadamente"\n` +
+        `- Basa CADA evaluationAssessment en criterios medibles del texto\n` +
+        `- Aplica la fórmula de conversión de nota EXACTAMENTE como se especificó\n` +
+        `- Si el mismo texto se evalúa dos veces, DEBE dar el mismo resultado`;
+
+      // Call the same AI helper used elsewhere in file
+      try {
+        const { GoogleGenAI } = require("@google/genai");
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+        const result = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: promptText,
+          generationConfig: {
+            temperature: 0,
+            topK: 1,
+            topP: 0.95,
+            maxOutputTokens: 2048,
+            candidateCount: 1,
+            responseMimeType: "application/json"
+          }
+        });
+
+        // try to extract textual content
+        // Normalize candidate output into a single text blob (handle both string and parts[] shapes)
+        let textOut = "";
+        if (result && result.candidates && Array.isArray(result.candidates)) {
+          // prefer the first candidate but keep raw candidates below
+          const cand = result.candidates[0];
+          if (cand && cand.content) {
+            const c = cand.content;
+            if (typeof c === "string") textOut = c;
+            else if (c.parts && Array.isArray(c.parts)) textOut = c.parts.map((p) => p.text || "").join("\n");
+            else if (typeof c === "object") textOut = JSON.stringify(c);
+          }
+        }
+
+        // Helper: try to extract the largest balanced JSON object from text
+        function extractJsonCandidate(t) {
+          if (!t || typeof t !== "string") return null;
+          const trimmed = t.trim();
+          // quick path: if text is pure json
+          if (/^[\[{]/.test(trimmed)) {
+            try {
+              return JSON.parse(trimmed);
+            } catch (e) {
+              // fallthrough to scanning
+            }
+          }
+
+          // scan for balanced braces and return first valid JSON parse
+          for (let i = 0; i < t.length; i++) {
+            if (t[i] === "{" ) {
+              let depth = 0;
+              for (let j = i; j < t.length; j++) {
+                if (t[j] === "{") depth++;
+                else if (t[j] === "}") depth--;
+                if (depth === 0) {
+                  const candidate = t.slice(i, j + 1);
+                  try {
+                    return JSON.parse(candidate);
+                  } catch (e) {
+                    break; // try next opening brace
+                  }
+                }
+              }
+            }
+          }
+          return null;
+        }
+
+        // Try several strategies to obtain parsed JSON
+        let parsed = null;
+        try {
+          // 1) If the candidate content is already an object-like string, try parse
+          parsed = extractJsonCandidate(textOut);
+
+          // 2) If not found, try inspecting every candidate (some SDKs put full text in different candidates)
+          if (!parsed && result && result.candidates && Array.isArray(result.candidates)) {
+            for (const cand of result.candidates) {
+              let ctext = "";
+              if (!cand) continue;
+              if (typeof cand.content === "string") ctext = cand.content;
+              else if (cand.content && cand.content.parts && Array.isArray(cand.content.parts)) ctext = cand.content.parts.map(p => p.text || "").join("\n");
+              else if (cand.content && typeof cand.content === 'object') ctext = JSON.stringify(cand.content);
+              parsed = extractJsonCandidate(ctext);
+              if (parsed) break;
+            }
+          }
+        } catch (e) {
+          parsed = null;
+        }
+
+        // Save raw outputs for debugging and future re-parsing
+        const rawDebug = {
+          rawText: textOut,
+          rawCandidates: result && result.candidates ? result.candidates : null,
+        };
+
+        // If parsed exists, attempt to expand abbreviated criterion names using the rubric text (rubText)
+        function expandCriterion(crit, rub) {
+          if (!crit || !rub) return crit;
+          const s = String(crit).trim();
+          // If the criterion already contains a dash or parentheses (likely full), keep it
+          if (s.length > 20 || /[-–—\(\)]/.test(s)) return s;
+          // Extract a probable code like IL 1.1 or A1.2
+          const codeMatch = s.match(/[A-Za-z]{1,3}\s*\d+\.\d+/);
+          const code = codeMatch ? codeMatch[0].replace(/\s+/g, ' ').trim() : null;
+          if (!code) return s;
+          // Try to find a line in rub that contains the code and return that entire line (cleaned)
+          const lines = rub.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+          for (const line of lines) {
+            if (line.includes(code)) {
+              // return the line, but if it has leading bullets or numbers, strip them
+              return line.replace(/^[-*\d\.\)\s]+/, '').trim();
+            }
+          }
+          return s;
+        }
+
+        // If we successfully parsed JSON, run lightweight normalization
+        if (parsed && parsed.items && Array.isArray(parsed.items)) {
+          parsed.items = parsed.items.map(it => {
+            const newIt = Object.assign({}, it);
+            if (newIt.criterion) newIt.criterion = expandCriterion(newIt.criterion, rubText || "");
+            return newIt;
+          });
+        }
+
+        // save analysis info and who requested it (including exact prompt used)
+        material.aiResult = {
+          ok: !!parsed,
+          status: parsed ? 200 : 206,
+          body: result,
+          parsed,
+          raw: rawDebug,
+          // persist the exact prompt that was sent to the model for auditing / debugging
+          promptUsed: promptText,
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.json({ ok: true, material });
+      } catch (aiErr) {
+        console.error("AI analysis error", aiErr && (aiErr.message || aiErr));
+        material.aiResult = {
+          ok: false,
+          error: aiErr && (aiErr.message || aiErr),
+          // even on error, store the prompt we attempted to use
+          promptUsed: promptText,
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.status(500).json({
+          message: "AI analysis failed",
+          error: aiErr && (aiErr.message || aiErr),
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => console.log(`Server listening on ${PORT}`));
