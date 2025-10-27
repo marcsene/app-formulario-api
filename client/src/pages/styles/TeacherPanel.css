@@ -20,7 +20,11 @@
   justify-content: space-between;
   gap: 24px;
   padding: 16px 32px;
-  background: linear-gradient(135deg, var(--banner-start, #1a1a1a) 0%, var(--banner-end, #2d2d2d) 100%);
+  background: linear-gradient(
+    135deg,
+    var(--banner-start, #1a1a1a) 0%,
+    var(--banner-end, #2d2d2d) 100%
+  );
   color: #ffffff;
   border-bottom: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);

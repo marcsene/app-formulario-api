@@ -19,7 +19,9 @@ const App: React.FC = () => {
   useEffect(() => {
     // apply theme class on body
     document.body.classList.remove("theme-light", "theme-dark");
-    document.body.classList.add(theme === "dark" ? "theme-dark" : "theme-light");
+    document.body.classList.add(
+      theme === "dark" ? "theme-dark" : "theme-light"
+    );
     try {
       localStorage.setItem("theme", theme);
     } catch (e) {}
@@ -42,7 +44,9 @@ const App: React.FC = () => {
       >
         <button
           onClick={() => toggleTheme()}
-          title={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+          title={
+            theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"
+          }
           style={{
             padding: "10px 12px",
             borderRadius: 12,

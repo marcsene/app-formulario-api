@@ -7,7 +7,11 @@
 
 /* Header */
 .student-header {
-  background: linear-gradient(135deg, var(--banner-start) 0%, var(--banner-end) 100%);
+  background: linear-gradient(
+    135deg,
+    var(--banner-start) 0%,
+    var(--banner-end) 100%
+  );
   color: white;
   display: flex;
   justify-content: space-between;

@@ -176,11 +176,11 @@ export default function TeacherPanel() {
     } else if (Array.isArray(parsed.items) && parsed.items.length > 0) {
       // Try evaluationAssessment first (new format), then score (old format)
       const vals = parsed.items
-        .map((it: any) => 
-          typeof it.evaluationAssessment === "number" 
-            ? it.evaluationAssessment 
-            : typeof it.score === "number" 
-            ? it.score 
+        .map((it: any) =>
+          typeof it.evaluationAssessment === "number"
+            ? it.evaluationAssessment
+            : typeof it.score === "number"
+            ? it.score
             : null
         )
         .filter((v: any) => v != null);
@@ -809,12 +809,14 @@ export default function TeacherPanel() {
                                 {modalContent.parsed.items.map(
                                   (it: any, idx: number) => {
                                     // Try evaluationAssessment (new format) or score (old format)
-                                    const score = typeof it.evaluationAssessment !== "undefined"
-                                      ? it.evaluationAssessment
-                                      : typeof it.score !== "undefined"
-                                      ? it.score
-                                      : null;
-                                    
+                                    const score =
+                                      typeof it.evaluationAssessment !==
+                                      "undefined"
+                                        ? it.evaluationAssessment
+                                        : typeof it.score !== "undefined"
+                                        ? it.score
+                                        : null;
+
                                     return (
                                       <div
                                         key={idx}
@@ -836,10 +838,18 @@ export default function TeacherPanel() {
                                         >
                                           Puntaje:{" "}
                                           <strong>
-                                            {score !== null ? String(score) : "-"}
+                                            {score !== null
+                                              ? String(score)
+                                              : "-"}
                                           </strong>
-                                          {typeof it.teacherScore !== "undefined" && (
-                                            <span style={{ marginLeft: 8, fontSize: 12 }}>
+                                          {typeof it.teacherScore !==
+                                            "undefined" && (
+                                            <span
+                                              style={{
+                                                marginLeft: 8,
+                                                fontSize: 12,
+                                              }}
+                                            >
                                               (Docente: {it.teacherScore})
                                             </span>
                                           )}
@@ -853,7 +863,8 @@ export default function TeacherPanel() {
                                               fontStyle: "italic",
                                             }}
                                           >
-                                            Evidencia esperada: {it.expectedEvidence}
+                                            Evidencia esperada:{" "}
+                                            {it.expectedEvidence}
                                           </div>
                                         )}
                                         {it.comment && (
@@ -866,17 +877,24 @@ export default function TeacherPanel() {
                                             {it.comment}
                                           </div>
                                         )}
-                                        {Array.isArray(it.suggestionsForTeacher) && it.suggestionsForTeacher.length > 0 && (
-                                          <div
-                                            style={{
-                                              marginTop: 6,
-                                              fontSize: 12,
-                                              color: "var(--accent)",
-                                            }}
-                                          >
-                                            💡 Sugerencias: {it.suggestionsForTeacher.join("; ")}
-                                          </div>
-                                        )}
+                                        {Array.isArray(
+                                          it.suggestionsForTeacher
+                                        ) &&
+                                          it.suggestionsForTeacher.length >
+                                            0 && (
+                                            <div
+                                              style={{
+                                                marginTop: 6,
+                                                fontSize: 12,
+                                                color: "var(--accent)",
+                                              }}
+                                            >
+                                              💡 Sugerencias:{" "}
+                                              {it.suggestionsForTeacher.join(
+                                                "; "
+                                              )}
+                                            </div>
+                                          )}
                                       </div>
                                     );
                                   }
@@ -1016,18 +1034,49 @@ export default function TeacherPanel() {
                           {/* AI usage info (if available from parsed result) */}
                           {modalContent.parsed?.aiUsage && (
                             <div className="ai-usage" style={{ marginTop: 12 }}>
-                              <div style={{ fontSize: 12, color: "var(--text-light)" }}>
-                                Uso estimado de IA: <strong>{modalContent.parsed.aiUsage.aiUsagePercent ?? modalContent.parsed.aiUsage.aiUsagePercent === 0 ? String(modalContent.parsed.aiUsage.aiUsagePercent) + '%' : 'N/A'}</strong>
-                                {typeof modalContent.parsed.aiUsage.declaredByStudent === 'boolean' && (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--text-light)",
+                                }}
+                              >
+                                Uso estimado de IA:{" "}
+                                <strong>
+                                  {modalContent.parsed.aiUsage.aiUsagePercent ??
+                                  modalContent.parsed.aiUsage.aiUsagePercent ===
+                                    0
+                                    ? String(
+                                        modalContent.parsed.aiUsage
+                                          .aiUsagePercent
+                                      ) + "%"
+                                    : "N/A"}
+                                </strong>
+                                {typeof modalContent.parsed.aiUsage
+                                  .declaredByStudent === "boolean" && (
                                   <span style={{ marginLeft: 8, fontSize: 12 }}>
-                                    {modalContent.parsed.aiUsage.declaredByStudent ? '(declared)' : ''}
+                                    {modalContent.parsed.aiUsage
+                                      .declaredByStudent
+                                      ? "(declared)"
+                                      : ""}
                                   </span>
                                 )}
                               </div>
-                              <div className="ai-usage-bar-wrapper" style={{ marginTop: 6 }}>
+                              <div
+                                className="ai-usage-bar-wrapper"
+                                style={{ marginTop: 6 }}
+                              >
                                 <div
                                   className="ai-usage-bar"
-                                  style={{ width: `${Math.min(Math.max(modalContent.parsed.aiUsage.aiUsagePercent || 0, 0), 100)}%` }}
+                                  style={{
+                                    width: `${Math.min(
+                                      Math.max(
+                                        modalContent.parsed.aiUsage
+                                          .aiUsagePercent || 0,
+                                        0
+                                      ),
+                                      100
+                                    )}%`,
+                                  }}
                                 />
                               </div>
                             </div>
@@ -1053,10 +1102,10 @@ export default function TeacherPanel() {
                               (it: any, idx: number) => {
                                 // Try evaluationAssessment first (new format), fall back to score (old format)
                                 const score =
-                                  typeof it.evaluationAssessment === "number" 
-                                    ? it.evaluationAssessment 
-                                    : typeof it.score === "number" 
-                                    ? it.score 
+                                  typeof it.evaluationAssessment === "number"
+                                    ? it.evaluationAssessment
+                                    : typeof it.score === "number"
+                                    ? it.score
                                     : 0;
                                 // evaluationAssessment is always 0-100 scale
                                 const pct = Math.min(Math.max(score, 0), 100);

@@ -41,7 +41,7 @@ body.theme-dark {
   --text-dark: #e6eef6;
   --text-light: #b8c3cc;
   --surface: #15151a;
-  --border: rgba(255,255,255,0.08);
+  --border: rgba(255, 255, 255, 0.08);
   --banner-start: #0b0b0d;
   --banner-end: #28282a;
   --input-bg: #1a1a1f;
@@ -77,18 +77,18 @@ body.theme-light {
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
-div.login-container{
+div.login-container {
   width: 100%;
   display: flex;
 }
 
-header.login-header{
+header.login-header {
   width: 100%;
   justify-content: space-evenly;
-  padding: 0; 
+  padding: 0;
 }
 
-img{
+img {
   padding: 0 5px 0 5px;
 }
 

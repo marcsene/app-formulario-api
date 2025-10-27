@@ -410,7 +410,7 @@ app.post(
 
           // Required response format: force the model to return a JSON with this schema
           const requiredResponseFormat =
-            'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using \"█\" for filled and \"░\" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
+            'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using "█" for filled and "░" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
 
           // Build the prompt asking the model to analyze the TEACHER'S EVALUATION (compare it to the rubric)
           // The model must 1) judge the quality/coherencia de la evaluación del docente, 2) por criterio comparar evidencia vs puntuación del docente,
@@ -461,8 +461,8 @@ app.post(
                   topP: 0.95,
                   maxOutputTokens: 2048,
                   candidateCount: 1,
-                  responseMimeType: "application/json"
-                }
+                  responseMimeType: "application/json",
+                },
               });
 
               // The library commonly returns an object with `text` or `candidates`.
@@ -907,31 +907,47 @@ app.post("/api/mock/generate", express.json({ limit: "12mb" }), (req, res) => {
       const filled = Math.round(aiUsagePercent / 10);
       const empty = 10 - filled;
       const aiUsageBar = "█".repeat(filled) + "░".repeat(empty);
-      
+
       return {
         score: baseScore,
         finalScore: Number((0.1 + (baseScore / 100) * 6.9).toFixed(2)),
         scorePercent: baseScore,
         items: [
           {
-            criterion: "IL 1.1 - Business Understanding (Comprensión del Negocio)",
+            criterion:
+              "IL 1.1 - Business Understanding (Comprensión del Negocio)",
             expectedEvidence: "Descripción clara del contexto empresarial",
-            evaluationAssessment: Math.max(0, Math.min(100, Math.round(baseScore * 0.9))),
-            teacherScore: Math.max(0, Math.min(100, Math.round(baseScore * 0.92))),
+            evaluationAssessment: Math.max(
+              0,
+              Math.min(100, Math.round(baseScore * 0.9))
+            ),
+            teacherScore: Math.max(
+              0,
+              Math.min(100, Math.round(baseScore * 0.92))
+            ),
             comment: "Evaluación clara en general.",
             suggestionsForTeacher: ["Considerar agregar más contexto"],
             aiDetected: aiUsagePercent > 30,
-            aiEvidence: aiUsagePercent > 30 ? ["Frases con estructura típica de LLM detectadas"] : []
+            aiEvidence:
+              aiUsagePercent > 30
+                ? ["Frases con estructura típica de LLM detectadas"]
+                : [],
           },
           {
             criterion: "IL 2.1 - Data Understanding (Calidad de Datos)",
             expectedEvidence: "Análisis de calidad de datos presente",
-            evaluationAssessment: Math.max(0, Math.min(100, Math.round(baseScore * 0.8))),
-            teacherScore: Math.max(0, Math.min(100, Math.round(baseScore * 0.85))),
+            evaluationAssessment: Math.max(
+              0,
+              Math.min(100, Math.round(baseScore * 0.8))
+            ),
+            teacherScore: Math.max(
+              0,
+              Math.min(100, Math.round(baseScore * 0.85))
+            ),
             comment: "Coincidencias parciales con la rúbrica.",
             suggestionsForTeacher: ["Profundizar en métricas de calidad"],
             aiDetected: false,
-            aiEvidence: []
+            aiEvidence: [],
           },
         ],
         summary: `Evaluación automática simulada. Prompt recibido: ${prompt.substring(
@@ -940,19 +956,25 @@ app.post("/api/mock/generate", express.json({ limit: "12mb" }), (req, res) => {
         )}${extraSummary}`,
         strengths: ["Clara estructura", "Buena coherencia"],
         weaknesses: ["Falta profundidad en algunos puntos"],
-        suggestions: ["Agregar más ejemplos concretos", "Revisar evidencia citada"],
+        suggestions: [
+          "Agregar más ejemplos concretos",
+          "Revisar evidencia citada",
+        ],
         aiUsage: {
           detected: aiUsagePercent > 0,
-          evidence: aiUsagePercent > 0 ? [
-            "Uso de frases como 'Es importante destacar que...'",
-            "Estructura de lista numerada típica de LLM"
-          ] : [],
+          evidence:
+            aiUsagePercent > 0
+              ? [
+                  "Uso de frases como 'Es importante destacar que...'",
+                  "Estructura de lista numerada típica de LLM",
+                ]
+              : [],
           declaredByStudent: aiUsagePercent > 40,
           aiUsagePercent: aiUsagePercent,
           aiUsageBar: aiUsageBar,
-          confidence: 0.75
+          confidence: 0.75,
         },
-        confidence: 0.85
+        confidence: 0.85,
       };
     };
 
@@ -1225,12 +1247,12 @@ app.post(
         return "";
       }
 
-  const evalText = evalFile ? await extractText(evalFile) : "";
-  const rubText = rubFile ? await extractText(rubFile) : "";
+      const evalText = evalFile ? await extractText(evalFile) : "";
+      const rubText = rubFile ? await extractText(rubFile) : "";
 
-  // Normalize texts to make AI input stable
-  const normEval = normalizeForAI(evalText || "");
-  const normRub = normalizeForAI(rubText || "");
+      // Normalize texts to make AI input stable
+      const normEval = normalizeForAI(evalText || "");
+      const normRub = normalizeForAI(rubText || "");
 
       const userPrompt = String(req.body.prompt || "").trim();
       const defaultInstruction =
@@ -1252,17 +1274,18 @@ app.post(
       const renderedInstruction = renderTemplate(instructionTemplate, vars);
 
       const requiredResponseFormat =
-        'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using \"█\" for filled and \"░\" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
+        'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using "█" for filled and "░" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
 
-      const promptText = `Eres un sistema de evaluación académica determinista. IMPORTANTE: Siempre debes producir el mismo resultado para el mismo contenido de entrada.\n\n` +
+      const promptText =
+        `Eres un sistema de evaluación académica determinista. IMPORTANTE: Siempre debes producir el mismo resultado para el mismo contenido de entrada.\n\n` +
         `INSTRUCCIONES DE CÁLCULO DE NOTA FINAL:\n` +
         `1. Calcula scorePercent como el promedio ponderado de evaluationAssessment de todos los criterios (0-100)\n` +
         `2. Convierte scorePercent a escala chilena usando EXACTAMENTE esta fórmula: finalScore = 1.0 + (scorePercent / 100) * 6.0\n` +
         `3. Redondea finalScore a 1 decimal (ej: 6.8, 5.4, 4.0)\n` +
         `4. NUNCA uses valores subjetivos o estimaciones - sigue la fórmula matemática estricta\n\n` +
         `${requiredResponseFormat}\n\n` +
-  `--- RÚBRICA ---\n${normRub || "(no hay rúbrica)"}\n\n` +
-  `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
+        `--- RÚBRICA ---\n${normRub || "(no hay rúbrica)"}\n\n` +
+        `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
         `INSTRUCCIONES: ${renderedInstruction}\n\n` +
         `PROCESO DE EVALUACIÓN:\n` +
         `1. IMPORTANTE: Para cada criterio, copia el nombre COMPLETO exactamente como aparece en la rúbrica incluyendo código y descripción completa.\n` +
@@ -1293,8 +1316,8 @@ app.post(
             topP: 0.95,
             maxOutputTokens: 2048,
             candidateCount: 1,
-            responseMimeType: "application/json"
-          }
+            responseMimeType: "application/json",
+          },
         });
 
         // try to extract textual content
@@ -1306,7 +1329,8 @@ app.post(
           if (cand && cand.content) {
             const c = cand.content;
             if (typeof c === "string") textOut = c;
-            else if (c.parts && Array.isArray(c.parts)) textOut = c.parts.map((p) => p.text || "").join("\n");
+            else if (c.parts && Array.isArray(c.parts))
+              textOut = c.parts.map((p) => p.text || "").join("\n");
             else if (typeof c === "object") textOut = JSON.stringify(c);
           }
         }
@@ -1326,7 +1350,7 @@ app.post(
 
           // scan for balanced braces and return first valid JSON parse
           for (let i = 0; i < t.length; i++) {
-            if (t[i] === "{" ) {
+            if (t[i] === "{") {
               let depth = 0;
               for (let j = i; j < t.length; j++) {
                 if (t[j] === "{") depth++;
@@ -1352,13 +1376,24 @@ app.post(
           parsed = extractJsonCandidate(textOut);
 
           // 2) If not found, try inspecting every candidate (some SDKs put full text in different candidates)
-          if (!parsed && result && result.candidates && Array.isArray(result.candidates)) {
+          if (
+            !parsed &&
+            result &&
+            result.candidates &&
+            Array.isArray(result.candidates)
+          ) {
             for (const cand of result.candidates) {
               let ctext = "";
               if (!cand) continue;
               if (typeof cand.content === "string") ctext = cand.content;
-              else if (cand.content && cand.content.parts && Array.isArray(cand.content.parts)) ctext = cand.content.parts.map(p => p.text || "").join("\n");
-              else if (cand.content && typeof cand.content === 'object') ctext = JSON.stringify(cand.content);
+              else if (
+                cand.content &&
+                cand.content.parts &&
+                Array.isArray(cand.content.parts)
+              )
+                ctext = cand.content.parts.map((p) => p.text || "").join("\n");
+              else if (cand.content && typeof cand.content === "object")
+                ctext = JSON.stringify(cand.content);
               parsed = extractJsonCandidate(ctext);
               if (parsed) break;
             }
@@ -1381,14 +1416,19 @@ app.post(
           if (s.length > 20 || /[-–—\(\)]/.test(s)) return s;
           // Extract a probable code like IL 1.1 or A1.2
           const codeMatch = s.match(/[A-Za-z]{1,3}\s*\d+\.\d+/);
-          const code = codeMatch ? codeMatch[0].replace(/\s+/g, ' ').trim() : null;
+          const code = codeMatch
+            ? codeMatch[0].replace(/\s+/g, " ").trim()
+            : null;
           if (!code) return s;
           // Try to find a line in rub that contains the code and return that entire line (cleaned)
-          const lines = rub.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+          const lines = rub
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
           for (const line of lines) {
             if (line.includes(code)) {
               // return the line, but if it has leading bullets or numbers, strip them
-              return line.replace(/^[-*\d\.\)\s]+/, '').trim();
+              return line.replace(/^[-*\d\.\)\s]+/, "").trim();
             }
           }
           return s;
@@ -1396,9 +1436,10 @@ app.post(
 
         // If we successfully parsed JSON, run lightweight normalization
         if (parsed && parsed.items && Array.isArray(parsed.items)) {
-          parsed.items = parsed.items.map(it => {
+          parsed.items = parsed.items.map((it) => {
             const newIt = Object.assign({}, it);
-            if (newIt.criterion) newIt.criterion = expandCriterion(newIt.criterion, rubText || "");
+            if (newIt.criterion)
+              newIt.criterion = expandCriterion(newIt.criterion, rubText || "");
             return newIt;
           });
         }
