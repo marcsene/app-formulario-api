@@ -76,9 +76,10 @@
 }
 
 .actions-menu button.ghost {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #ffffff;
+  /* Use theme-aware colors so it doesn't stay white in dark mode */
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  color: var(--text-dark);
   padding: 10px 12px;
   border-radius: 8px;
   font-size: 18px;
@@ -91,8 +92,8 @@
 }
 
 .actions-menu button.ghost:hover {
-  background: rgba(255, 255, 255, 0.2);
-  border-color: rgba(255, 255, 255, 0.4);
+  background: var(--surface);
+  border-color: var(--border);
   transform: scale(1.05);
 }
 
@@ -100,7 +101,8 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  background: #ffffff;
+  /* Theme-aware dropdown panel */
+  background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
@@ -505,11 +507,11 @@
 }
 .modal select,
 .modal input[type="file"] {
-  background: #fff;
+  background: var(--input-bg);
   color: var(--text-dark);
   padding: 8px;
   border-radius: 8px;
-  border: 1px solid #e6e9ef;
+  border: 1px solid var(--border);
 }
 .modal .primary {
   background: var(--nav-bg);

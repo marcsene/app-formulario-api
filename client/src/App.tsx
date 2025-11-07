@@ -5,6 +5,7 @@ import StudentPanel from "./pages/StudentPanel";
 import TeacherPanel from "./pages/TeacherPanel";
 import AdminPanel from "./pages/AdminPanel";
 import RegisterPage from "./pages/RegisterPage";
+import ProtectedRoute from "./components/ProtectedRoute";
 
 const App: React.FC = () => {
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -37,7 +38,8 @@ const App: React.FC = () => {
       <div
         style={{
           position: "fixed",
-          top: 16,
+          // Move to bottom-right so it doesn't interfere with the header
+          bottom: 16,
           right: 16,
           zIndex: 1200,
         }}
@@ -78,9 +80,30 @@ const App: React.FC = () => {
       <Routes>
         <Route path="/" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
-        <Route path="/student" element={<StudentPanel />} />
-        <Route path="/teacher" element={<TeacherPanel />} />
-        <Route path="/admin" element={<AdminPanel />} />
+        <Route
+          path="/student"
+          element={
+            <ProtectedRoute allowedPerfil="Estudiante">
+              <StudentPanel />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/teacher"
+          element={
+            <ProtectedRoute allowedPerfil="Docente">
+              <TeacherPanel />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute allowedPerfil="Administrador">
+              <AdminPanel />
+            </ProtectedRoute>
+          }
+        />
       </Routes>
     </BrowserRouter>
   );

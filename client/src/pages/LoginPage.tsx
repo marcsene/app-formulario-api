@@ -5,7 +5,6 @@ import logoDuoc from "../assets/logo-duoc.png";
 import coeviaWhite from "../assets/COEVIA_LOGO_BLANCO.png";
 
 function LoginPage() {
-  const [perfil, setPerfil] = useState("Profesor"); // valor inicial
   const [correo, setCorreo] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -29,9 +28,17 @@ function LoginPage() {
       localStorage.setItem("userPerfil", data.perfil);
       localStorage.setItem("userId", data.userId);
 
-      // redirect based on perfil
-      if (data.perfil === "Docente") navigate("/teacher");
-      else navigate("/");
+      // Redirect based on perfil returned from backend
+      if (data.perfil === "Docente") {
+        navigate("/teacher");
+      } else if (data.perfil === "Estudiante") {
+        navigate("/student");
+      } else if (data.perfil === "Administrador") {
+        navigate("/admin");
+      } else {
+        // Default fallback
+        navigate("/");
+      }
     } catch (err) {
       setError("No se pudo conectar al servidor");
     }
@@ -57,22 +64,16 @@ function LoginPage() {
         {/* Caja principal */}
         <div className="login-box">
           <h2>Inicia sesión en COEVIA</h2>
-
-          {/* Selector de perfil */}
-          <div className="perfil-selector">
-            <label>Tipo de Perfil</label>
-            <div className="perfil-buttons">
-              {["Docente", "Estudiante", "Administrador"].map((tipo) => (
-                <button
-                  key={tipo}
-                  className={perfil === tipo ? "active" : ""}
-                  onClick={() => setPerfil(tipo)}
-                >
-                  {tipo}
-                </button>
-              ))}
-            </div>
-          </div>
+          <p
+            style={{
+              textAlign: "center",
+              color: "var(--text-light)",
+              fontSize: 14,
+              marginBottom: 20,
+            }}
+          >
+            Tu tipo de usuario se determinará automáticamente
+          </p>
 
           {/* Inputs */}
           <div className="form-group">

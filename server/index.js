@@ -218,12 +218,75 @@ app.post("/api/login", async (req, res) => {
   }
 });
 
+// Search users (students) by email, RUT, or name
+// GET /api/users/search?q=<query>
+// IMPORTANT: This MUST be defined BEFORE /api/users/:id to avoid route conflicts
+app.get("/api/users/search", authenticate, async (req, res) => {
+  try {
+    const query = String(req.query.q || "").trim();
+    if (!query || query.length < 2) {
+      return res.json([]);
+    }
+
+    // Only teachers and admins can search for users
+    if (req.user.perfil !== "Docente" && req.user.perfil !== "Administrador") {
+      return res.status(403).json({ message: "No autorizado" });
+    }
+
+    // Search by email, RUT, or name (case insensitive)
+    const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+
+    const users = await User.find({
+      perfil: "Estudiante",
+      $or: [
+        { correo: regex },
+        { rut: regex },
+        { nombre: regex },
+        { apellido: regex },
+      ],
+    })
+      .select("_id nombre apellido correo rut")
+      .limit(20);
+
+    return res.json(users);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Get user by ID
+app.get("/api/users/:id", authenticate, async (req, res) => {
+  try {
+    const userId = req.params.id;
+    // Users can only see their own info (or admins can see any)
+    if (
+      String(req.user.id) !== String(userId) &&
+      req.user.perfil !== "Administrador"
+    ) {
+      return res.status(403).json({ message: "No autorizado" });
+    }
+
+    const user = await User.findById(userId).select("-password");
+    if (!user)
+      return res.status(404).json({ message: "Usuario no encontrado" });
+
+    return res.json(user);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
 function authenticate(req, res, next) {
   const auth = req.headers.authorization;
   if (!auth) return res.status(401).json({ message: "No autorizado" });
+
   const parts = auth.split(" ");
-  if (parts.length !== 2 || parts[0] !== "Bearer")
+  if (parts.length !== 2 || parts[0] !== "Bearer") {
     return res.status(401).json({ message: "Formato de token inválido" });
+  }
+
   const token = parts[1];
   try {
     const payload = jwt.verify(token, JWT_SECRET);
@@ -242,7 +305,8 @@ app.get("/api/courses", async (req, res) => {
     if (req.query.teacher) filter.teachers = req.query.teacher;
     const courses = await Course.find(filter)
       .populate("teachers", "nombre apellido correo")
-      .populate("students", "nombre apellido correo");
+      .populate("students", "nombre apellido correo")
+      .populate("sections.students", "nombre apellido correo");
     return res.json(courses);
   } catch (err) {
     console.error(err);
@@ -350,465 +414,11 @@ app.post(
       course.materials.unshift(material);
       await course.save();
 
-      // After saving the material, optionally extract text and send to AI
-      const GEMINI_API_URL = process.env.GEMINI_API_URL || "";
-      const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-
-      async function extractTextFromFile(fileName) {
-        if (!fileName) return "";
-        const full = path.resolve(uploadsDir, fileName);
-        if (!fs.existsSync(full)) return "";
-        const ext = (fileName || "").split(".").pop().toLowerCase();
-        try {
-          if (ext === "pdf") {
-            const pdfParse = require("pdf-parse");
-            const data = await pdfParse(fs.readFileSync(full));
-            return (data && data.text) || "";
-          } else if (ext === "docx" || ext === "doc") {
-            const mammoth = require("mammoth");
-            const result = await mammoth.extractRawText({ path: full });
-            return result.value || "";
-          }
-        } catch (e) {
-          console.error("Error extracting text from file:", e);
-        }
-        return "";
-      }
-
-      // If configured, extract texts and send to Gemini / Google Generative API (non-blocking)
-      (async () => {
-        try {
-          // If GEMINI_API_URL is not set, skip external call (local mock will be used during dev)
-          if (!GEMINI_API_KEY && !GEMINI_API_URL) return;
-
-          const rawAiPrompt = String(req.body.aiPrompt || "").trim();
-          const evalText = evalFile
-            ? await extractTextFromFile(material.evaluation)
-            : "";
-          const rubText = rubFile
-            ? await extractTextFromFile(material.rubric)
-            : "";
-
-          // Normalize extracted texts to reduce nondeterministic differences
-          const normEval = normalizeForAI(evalText || "");
-          const normRub = normalizeForAI(rubText || "");
-
-          // Allow prompt templates with placeholders like {{courseTitle}}, {{unit}}, {{rubric}}, {{evaluation}}
-          const defaultInstruction =
-            "¿Qué opinas de esta propuesta? Resume en 2 frases; lista fortalezas, debilidades y sugerencias específicas de mejora (bullets).";
-          const instructionTemplate = rawAiPrompt || defaultInstruction;
-          const instructionVars = {
-            courseTitle: course && course.title ? course.title : "",
-            unit: material.unit || "",
-            rubric: normRub || "",
-            evaluation: normEval || "",
-          };
-          const renderedInstruction = renderTemplate(
-            instructionTemplate,
-            instructionVars
-          );
-
-          // Required response format: force the model to return a JSON with this schema
-          const requiredResponseFormat =
-            'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using "█" for filled and "░" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
-
-          // Build the prompt asking the model to analyze the TEACHER'S EVALUATION (compare it to the rubric)
-          // The model must 1) judge the quality/coherencia de la evaluación del docente, 2) por criterio comparar evidencia vs puntuación del docente,
-          // 3) proponer ajustes y sugerencias para mejorar la evaluación, y 4) devolver SOLO el JSON solicitado arriba.
-          const promptText =
-            `Eres un sistema de evaluación académica determinista. IMPORTANTE: Siempre debes producir el mismo resultado para el mismo contenido de entrada.\n\n` +
-            `INSTRUCCIONES DE CÁLCULO DE NOTA FINAL:\n` +
-            `1. Calcula scorePercent como el promedio ponderado de evaluationAssessment de todos los criterios (0-100)\n` +
-            `2. Convierte scorePercent a escala chilena usando EXACTAMENTE esta fórmula: finalScore = 1.0 + (scorePercent / 100) * 6.0\n` +
-            `3. Redondea finalScore a 1 decimal (ej: 6.8, 5.4, 4.0)\n` +
-            `4. NUNCA uses valores subjetivos o estimaciones - sigue la fórmula matemática estricta\n\n` +
-            `${requiredResponseFormat}\n\n` +
-            `CONTEXTO: ${renderedInstruction}\n\n` +
-            `--- RÚBRICA ---\n${normRub || "(no hay rúbrica)"}\n\n` +
-            `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
-            `PROCESO DE EVALUACIÓN:\n` +
-            `1. IMPORTANTE: Para cada criterio, copia el nombre COMPLETO exactamente como aparece en la rúbrica incluyendo código y descripción completa.\n` +
-            `   Ejemplo CORRECTO en campo criterion: "IL 1.1 - Business Understanding (Comprensión del Negocio)"\n` +
-            `   Ejemplo INCORRECTO en campo criterion: "IL 1.1" o solo "Business Understanding"\n` +
-            `2. Por cada criterio de la rúbrica, asigna evaluationAssessment (0-100) basándote SOLO en evidencia objetiva del texto\n` +
-            `3. Usa la misma metodología de puntuación para cada criterio (ej: 0-30=insuficiente, 31-60=básico, 61-85=competente, 86-100=destacado)\n` +
-            `4. Para aiUsage: busca patrones específicos (frases repetitivas, estructura formal excesiva, vocabulario académico homogéneo)\n` +
-            `5. Calcula aiUsagePercent contando secciones con patrones de IA / total de secciones * 100\n` +
-            `6. Genera aiUsageBar: divide aiUsagePercent por 10 y redondea para saber cuántos █ usar, rellena el resto con ░\n\n` +
-            `IMPORTANTE: Para garantizar reproducibilidad:\n` +
-            `- Copia el nombre COMPLETO de cada criterio desde la rúbrica (código + descripción completa)\n` +
-            `- NO uses palabras subjetivas como "probablemente", "parece", "aproximadamente"\n` +
-            `- Basa CADA evaluationAssessment en criterios medibles del texto\n` +
-            `- Aplica la fórmula de conversión de nota EXACTAMENTE como se especificó\n` +
-            `- Si el mismo texto se evalúa dos veces, DEBE dar el mismo resultado`;
-
-          // Prefer the official @google/generai client when available and GEMINI_API_KEY is set
-          let respBody = null;
-          try {
-            if (process.env.GEMINI_API_KEY) {
-              // Use the official client -- it will pick up GEMINI_API_KEY from env when passed
-              const { GoogleGenAI } = require("@google/genai");
-              const ai = new GoogleGenAI({
-                apiKey: process.env.GEMINI_API_KEY,
-              });
-
-              const result = await ai.models.generateContent({
-                model: "gemini-2.5-flash",
-                contents: promptText,
-                generationConfig: {
-                  temperature: 0,
-                  topK: 1,
-                  topP: 0.95,
-                  maxOutputTokens: 2048,
-                  candidateCount: 1,
-                  responseMimeType: "application/json",
-                },
-              });
-
-              // The library commonly returns an object with `text` or `candidates`.
-              respBody = result;
-            } else if (GEMINI_API_URL) {
-              // If API key not provided but a custom GEMINI_API_URL is set (e.g., mock), send HTTP POST as before
-              const fetch = global.fetch || require("node-fetch");
-              const finalUrl = GEMINI_API_URL;
-              const r = await fetch(finalUrl, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  prompt: { text: promptText },
-                  temperature: 0.0,
-                  maxOutputTokens: 1000,
-                }),
-              });
-              try {
-                respBody = await r.json();
-              } catch (e) {
-                respBody = await r.text().catch(() => null);
-              }
-            }
-          } catch (clientErr) {
-            console.error(
-              "Error calling @google/generai client:",
-              clientErr && (clientErr.message || clientErr)
-            );
-          }
-
-          // Try to extract JSON from respBody (robust handling for different client shapes)
-          let parsed = null;
-          let textOut = "";
-          try {
-            if (respBody && typeof respBody === "object") {
-              // candidates[].content may be a string or an object with parts
-              if (
-                respBody.candidates &&
-                Array.isArray(respBody.candidates) &&
-                respBody.candidates[0] &&
-                respBody.candidates[0].content
-              ) {
-                const c = respBody.candidates[0].content;
-                if (typeof c === "string") textOut = c;
-                else if (c.parts && Array.isArray(c.parts))
-                  textOut = c.parts.map((p) => p.text || String(p)).join("\n");
-                else textOut = String(c);
-              } else if (
-                respBody.output &&
-                Array.isArray(respBody.output) &&
-                respBody.output[0] &&
-                respBody.output[0].content
-              ) {
-                const c = respBody.output[0].content;
-                if (typeof c === "string") textOut = c;
-                else if (c.parts && Array.isArray(c.parts))
-                  textOut = c.parts.map((p) => p.text || String(p)).join("\n");
-                else textOut = String(c);
-              } else if (respBody.generatedText) {
-                textOut = String(respBody.generatedText);
-              } else {
-                // fallback stringify
-                try {
-                  textOut = JSON.stringify(respBody);
-                } catch (e) {
-                  textOut = String(respBody);
-                }
-              }
-            } else if (typeof respBody === "string") {
-              textOut = respBody;
-            }
-
-            // remove common code fences like ```json ... ``` or ``` ... ```
-            textOut = String(textOut || "");
-            textOut = textOut.replace(/^\s*```json\s*/i, "");
-            textOut = textOut.replace(/^\s*```\s*/i, "");
-            textOut = textOut.replace(/\s*```\s*$/i, "");
-
-            // attempt to find JSON substring
-            const jsonMatch = String(textOut || "").match(/\{[\s\S]*\}/);
-            if (jsonMatch) {
-              try {
-                parsed = JSON.parse(jsonMatch[0]);
-              } catch (e) {
-                // parsing failed despite finding braces; leave parsed null and try second-pass below
-                parsed = null;
-              }
-            } else if (respBody && typeof respBody === "object") {
-              // as a last resort, use respBody directly
-              parsed = respBody;
-            }
-          } catch (parseErr) {
-            console.warn(
-              "No se pudo parsear la salida de la IA como JSON:",
-              parseErr && (parseErr.message || parseErr)
-            );
-            parsed = null;
-          }
-
-          // Second-pass: if parsing failed but we have textual output, ask the model to extract the JSON only
-          if (
-            !parsed &&
-            textOut &&
-            (process.env.GEMINI_API_KEY || GEMINI_API_URL)
-          ) {
-            try {
-              const extractorPrompt = `Extrae y devuelve SOLO el JSON válido contenido en el siguiente texto. Si no hay JSON válido, devuelve {\"ok\":false,\"error\":\"no json found\"} -- Texto:\n" + textOut;`;
-              if (process.env.GEMINI_API_KEY) {
-                const { GoogleGenAI } = require("@google/genai");
-                const ai2 = new GoogleGenAI({
-                  apiKey: process.env.GEMINI_API_KEY,
-                });
-                const res2 = await ai2.models.generateContent({
-                  model: "gemini-2.5-flash",
-                  contents: extractorPrompt,
-                  temperature: 0.0,
-                  maxOutputTokens: 800,
-                });
-                // try to extract textual content from res2
-                let out2 = "";
-                if (
-                  res2 &&
-                  res2.candidates &&
-                  Array.isArray(res2.candidates) &&
-                  res2.candidates[0] &&
-                  res2.candidates[0].content
-                ) {
-                  const c = res2.candidates[0].content;
-                  if (typeof c === "string") out2 = c;
-                  else if (c.parts && Array.isArray(c.parts))
-                    out2 = c.parts.map((p) => p.text || String(p)).join("\n");
-                  else out2 = String(c);
-                } else if (
-                  res2 &&
-                  res2.output &&
-                  Array.isArray(res2.output) &&
-                  res2.output[0] &&
-                  res2.output[0].content
-                ) {
-                  const c = res2.output[0].content;
-                  if (typeof c === "string") out2 = c;
-                  else if (c.parts && Array.isArray(c.parts))
-                    out2 = c.parts.map((p) => p.text || String(p)).join("\n");
-                  else out2 = String(c);
-                } else if (res2 && res2.generatedText) {
-                  out2 = String(res2.generatedText);
-                }
-                out2 = out2
-                  .replace(/^\s*```json\s*/i, "")
-                  .replace(/^\s*```\s*/i, "")
-                  .replace(/\s*```\s*$/i, "");
-                const m2 = String(out2 || "").match(/\{[\s\S]*\}/);
-                if (m2) {
-                  try {
-                    parsed = JSON.parse(m2[0]);
-                    // attach the extractor response into respBody for debugging
-                    respBody._extractor = out2;
-                  } catch (e) {
-                    parsed = null;
-                  }
-                }
-              } else if (GEMINI_API_URL) {
-                const fetch = global.fetch || require("node-fetch");
-                const r2 = await fetch(GEMINI_API_URL, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    prompt: { text: extractorPrompt },
-                    temperature: 0.0,
-                    maxOutputTokens: 800,
-                  }),
-                });
-                let res2body = null;
-                try {
-                  res2body = await r2.json();
-                } catch (e) {
-                  res2body = await r2.text().catch(() => null);
-                }
-                let out2 = "";
-                if (
-                  res2body &&
-                  res2body.candidates &&
-                  Array.isArray(res2body.candidates) &&
-                  res2body.candidates[0] &&
-                  res2body.candidates[0].content
-                )
-                  out2 = res2body.candidates[0].content;
-                else if (
-                  res2body &&
-                  res2body.output &&
-                  Array.isArray(res2body.output) &&
-                  res2body.output[0] &&
-                  res2body.output[0].content
-                )
-                  out2 = res2body.output[0].content;
-                else out2 = String(res2body || "");
-                out2 = String(out2)
-                  .replace(/^\s*```json\s*/i, "")
-                  .replace(/^\s*```\s*/i, "")
-                  .replace(/\s*```\s*$/i, "");
-                const m2 = String(out2 || "").match(/\{[\s\S]*\}/);
-                if (m2) {
-                  try {
-                    parsed = JSON.parse(m2[0]);
-                    respBody._extractor = out2;
-                  } catch (e) {
-                    parsed = null;
-                  }
-                }
-              }
-            } catch (e) {
-              console.warn(
-                "Second-pass extractor failed:",
-                e && (e.message || e)
-              );
-            }
-          }
-
-          // store AI response in the material record in DB (attempt robust match)
-          try {
-            const courseDoc = await Course.findById(courseId);
-            if (
-              courseDoc &&
-              Array.isArray(courseDoc.materials) &&
-              courseDoc.materials.length > 0
-            ) {
-              // Try to find by exact createdAt match, or by filenames, or by a small time window
-              const targetCreated = new Date(material.createdAt).getTime();
-              const uploadedEvalName = material.evaluation || null;
-              const uploadedRubName = material.rubric || null;
-
-              let idx = courseDoc.materials.findIndex((x) => {
-                try {
-                  if (
-                    x.createdAt &&
-                    Math.abs(new Date(x.createdAt).getTime() - targetCreated) <=
-                      5000
-                  )
-                    return true;
-                  if (
-                    uploadedEvalName &&
-                    x.evaluation &&
-                    String(x.evaluation) === String(uploadedEvalName)
-                  )
-                    return true;
-                  if (
-                    uploadedRubName &&
-                    x.rubric &&
-                    String(x.rubric) === String(uploadedRubName)
-                  )
-                    return true;
-                } catch (e) {
-                  return false;
-                }
-                return false;
-              });
-
-              if (idx === -1) {
-                // fallback: try match by uploadedBy + unit + recent createdAt window
-                idx = courseDoc.materials.findIndex((x) => {
-                  try {
-                    const recent =
-                      x.createdAt &&
-                      Math.abs(
-                        new Date(x.createdAt).getTime() - targetCreated
-                      ) <= 15000;
-                    const sameUser =
-                      String(x.uploadedBy) === String(userId) ||
-                      (x.uploadedBy &&
-                        String(x.uploadedBy._id || x.uploadedBy) ===
-                          String(userId));
-                    const sameUnit = x.unit === material.unit;
-                    return recent && sameUser && sameUnit;
-                  } catch (e) {
-                    return false;
-                  }
-                });
-              }
-
-              const okFlag = Boolean(respBody) || Boolean(parsed);
-              const saveObj = {
-                ok: okFlag,
-                status:
-                  respBody && respBody.status
-                    ? respBody.status
-                    : okFlag
-                    ? 200
-                    : 500,
-                body: respBody,
-                parsed: parsed,
-                // record the exact prompt text sent to the model for traceability
-                promptUsed: promptText,
-                by: userId,
-                analyzedAt: new Date(),
-              };
-
-              if (idx !== -1) {
-                courseDoc.materials[idx].aiResult = saveObj;
-                await courseDoc.save();
-                console.log(
-                  `AI result saved for course ${courseId} material index ${idx}`
-                );
-              } else {
-                // Couldn't find the material — write diagnostic and attach aiResult to the first material as fallback
-                console.warn(
-                  "AI result: could not find matching material to attach result. Writing diagnostic file."
-                );
-                const diag = {
-                  courseId,
-                  material,
-                  saveObj,
-                  timestamp: new Date().toISOString(),
-                };
-                const outPath = path.resolve(
-                  uploadsDir,
-                  `${Date.now()}_ai_result_diag.json`
-                );
-                fs.writeFileSync(outPath, JSON.stringify(diag, null, 2));
-              }
-            }
-          } catch (dbErr) {
-            console.error(
-              "Error saving AI result to DB:",
-              dbErr && (dbErr.message || dbErr)
-            );
-            const outPath = path.resolve(
-              uploadsDir,
-              `${Date.now()}_ai_result.json`
-            );
-            fs.writeFileSync(
-              outPath,
-              JSON.stringify(
-                {
-                  ok: Boolean(respBody) || Boolean(parsed),
-                  body: respBody,
-                  parsed,
-                },
-                null,
-                2
-              )
-            );
-          }
-        } catch (err) {
-          console.error("Error calling AI service:", err);
-        }
-      })();
+      // DO NOT auto-run full analysis on upload. Instead, the UI will:
+      // 1. Call /context to extract context
+      // 2. Teacher approves context
+      // 3. Call /analyze with approved context
+      // This ensures human-in-the-loop validation before scoring.
 
       return res.status(201).json({ ok: true, material });
     } catch (err) {
@@ -818,6 +428,9 @@ app.post(
     }
   }
 );
+
+// Legacy async AI analysis code removed from upload endpoint (moved to dedicated /analyze endpoint)
+// If you need the old auto-analysis behavior for testing, use the /analyze endpoint explicitly.
 
 // Serve uploaded files statically
 app.use("/uploads", express.static(uploadsDir));
@@ -867,6 +480,13 @@ app.get("/api/courses/:id/materials", async (req, res) => {
       aiPrompt: m.aiPrompt || null,
       // include AI result if present so front-end can display it
       aiResult: m.aiResult || null,
+      // include publish status and related fields
+      status: m.status || "pending_review",
+      publishedAt: m.publishedAt || null,
+      publishedBy: m.publishedBy || null,
+      publishedToStudents: m.publishedToStudents || [],
+      // include teacher override if present
+      teacherOverride: m.teacherOverride || null,
     }));
     return res.json(items);
   } catch (err) {
@@ -1103,6 +723,269 @@ app.post("/api/courses", async (req, res) => {
   }
 });
 
+// ===== SECCIÓN MANAGEMENT ENDPOINTS =====
+
+// Agregar una nueva sección a un curso
+// POST /api/courses/:id/sections
+app.post("/api/courses/:id/sections", authenticate, async (req, res) => {
+  try {
+    const { sectionCode } = req.body; // ej: "001-D", "002-V"
+    if (!sectionCode || !/^\d{3}-[DV]$/.test(sectionCode)) {
+      return res.status(400).json({
+        message: "Código de sección inválido. Formato esperado: 001-D o 001-V",
+      });
+    }
+
+    const course = await Course.findById(req.params.id);
+    if (!course) {
+      return res.status(404).json({ message: "Curso no encontrado" });
+    }
+
+    // Verificar que el usuario es docente del curso
+    const isTeacher = (course.teachers || []).some(
+      (t) => String(t) === String(req.user.id)
+    );
+    if (!isTeacher) {
+      return res.status(403).json({
+        message: "Solo los docentes del curso pueden agregar secciones",
+      });
+    }
+
+    // Verificar que la sección no existe ya
+    const exists = (course.sections || []).some((s) => s.code === sectionCode);
+    if (exists) {
+      return res.status(409).json({
+        message: "La sección ya existe en este curso",
+      });
+    }
+
+    // Agregar la nueva sección
+    if (!course.sections) course.sections = [];
+    course.sections.push({
+      code: sectionCode,
+      students: [],
+      createdAt: new Date(),
+    });
+
+    await course.save();
+
+    // Populate y devolver el curso actualizado
+    await course.populate("teachers", "nombre apellido correo");
+    await course.populate("students", "nombre apellido correo");
+    await course.populate("sections.students", "nombre apellido correo");
+
+    return res.status(201).json(course);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Eliminar una sección de un curso
+// DELETE /api/courses/:id/sections/:sectionCode
+app.delete(
+  "/api/courses/:id/sections/:sectionCode",
+  authenticate,
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(req.user.id)
+      );
+      if (!isTeacher) {
+        return res.status(403).json({
+          message: "Solo los docentes del curso pueden eliminar secciones",
+        });
+      }
+
+      const sectionIndex = (course.sections || []).findIndex(
+        (s) => s.code === req.params.sectionCode
+      );
+      if (sectionIndex === -1) {
+        return res.status(404).json({ message: "Sección no encontrada" });
+      }
+
+      course.sections.splice(sectionIndex, 1);
+      await course.save();
+
+      // Populate y devolver el curso actualizado
+      await course.populate("teachers", "nombre apellido correo");
+      await course.populate("students", "nombre apellido correo");
+      await course.populate("sections.students", "nombre apellido correo");
+
+      return res.json(course);
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Inscribir estudiante en una sección
+// POST /api/courses/:id/sections/:sectionCode/students
+app.post(
+  "/api/courses/:id/sections/:sectionCode/students",
+  authenticate,
+  async (req, res) => {
+    try {
+      const { studentId } = req.body;
+      if (!studentId) {
+        return res.status(400).json({ message: "studentId requerido" });
+      }
+
+      const course = await Course.findById(req.params.id);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(req.user.id)
+      );
+      if (!isTeacher) {
+        return res.status(403).json({
+          message: "Solo los docentes del curso pueden inscribir estudiantes",
+        });
+      }
+
+      const section = (course.sections || []).find(
+        (s) => s.code === req.params.sectionCode
+      );
+      if (!section) {
+        return res.status(404).json({ message: "Sección no encontrada" });
+      }
+
+      // Verificar que el estudiante existe
+      const student = await User.findById(studentId);
+      if (!student || student.perfil !== "Estudiante") {
+        return res.status(404).json({ message: "Estudiante no encontrado" });
+      }
+
+      // VALIDACIÓN: Verificar que el estudiante no está ya en otra sección del mismo curso
+      const inOtherSection = (course.sections || []).some(
+        (s) =>
+          s.code !== req.params.sectionCode &&
+          (s.students || []).some((sid) => String(sid) === String(studentId))
+      );
+      if (inOtherSection) {
+        return res.status(409).json({
+          message:
+            "El estudiante ya está inscrito en otra sección de este curso",
+        });
+      }
+
+      // Verificar que no está ya en esta sección
+      const alreadyInSection = (section.students || []).some(
+        (sid) => String(sid) === String(studentId)
+      );
+      if (alreadyInSection) {
+        return res.status(409).json({
+          message: "El estudiante ya está inscrito en esta sección",
+        });
+      }
+
+      // Agregar estudiante a la sección
+      if (!section.students) section.students = [];
+      section.students.push(studentId);
+
+      // También agregarlo al array general de students del curso (para compatibilidad)
+      if (!course.students) course.students = [];
+      const inCourseStudents = course.students.some(
+        (sid) => String(sid) === String(studentId)
+      );
+      if (!inCourseStudents) {
+        course.students.push(studentId);
+      }
+
+      await course.save();
+
+      // Populate para devolver datos completos (mantener consistencia del panel)
+      await course.populate("teachers", "nombre apellido correo");
+      await course.populate("students", "nombre apellido correo");
+      await course.populate("sections.students", "nombre apellido correo");
+      return res.json(course);
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Desinscribir estudiante de una sección
+// DELETE /api/courses/:id/sections/:sectionCode/students/:studentId
+app.delete(
+  "/api/courses/:id/sections/:sectionCode/students/:studentId",
+  authenticate,
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(req.user.id)
+      );
+      if (!isTeacher) {
+        return res.status(403).json({
+          message:
+            "Solo los docentes del curso pueden desinscribir estudiantes",
+        });
+      }
+
+      const section = (course.sections || []).find(
+        (s) => s.code === req.params.sectionCode
+      );
+      if (!section) {
+        return res.status(404).json({ message: "Sección no encontrada" });
+      }
+
+      const studentIndex = (section.students || []).findIndex(
+        (sid) => String(sid) === String(req.params.studentId)
+      );
+      if (studentIndex === -1) {
+        return res.status(404).json({
+          message: "Estudiante no encontrado en esta sección",
+        });
+      }
+
+      // Remover estudiante de la sección
+      section.students.splice(studentIndex, 1);
+
+      // Si el estudiante no está en ninguna otra sección, removerlo del array general
+      const inOtherSection = (course.sections || []).some(
+        (s) =>
+          s.code !== req.params.sectionCode &&
+          (s.students || []).some(
+            (sid) => String(sid) === String(req.params.studentId)
+          )
+      );
+      if (!inOtherSection) {
+        const courseStudentIndex = (course.students || []).findIndex(
+          (sid) => String(sid) === String(req.params.studentId)
+        );
+        if (courseStudentIndex !== -1) {
+          course.students.splice(courseStudentIndex, 1);
+        }
+      }
+
+      await course.save();
+      await course.populate("teachers", "nombre apellido correo");
+      await course.populate("students", "nombre apellido correo");
+      await course.populate("sections.students", "nombre apellido correo");
+      return res.json(course);
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// ===== FIN SECCIÓN MANAGEMENT =====
+
 // Migrate ramos from a specific user into Course documents.
 // Usage: POST /api/courses/migrate-user/:userId?removeAfter=true
 app.post("/api/courses/migrate-user/:userId", async (req, res) => {
@@ -1213,6 +1096,14 @@ app.post(
 
       const material = course.materials[idx];
 
+      console.log(
+        `[analyze] request course=${req.params.id} index=${idx} eval=${
+          material.evaluation
+        } rub=${material.rubric} contextApproved=${
+          material.aiResult && material.aiResult.contextApproved ? true : false
+        } requester=${req.user && req.user.id}`
+      );
+
       // Only teacher of course or admin can request analysis
       const userId = req.user && req.user.id;
       const isTeacher = (course.teachers || []).some(
@@ -1276,14 +1167,68 @@ app.post(
       const requiredResponseFormat =
         'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"finalScore":<numero 0.0-7.0>, "scorePercent":<0-100>, "items":[{"criterion":"string","expectedEvidence":"string","evaluationAssessment":<0-100>,"teacherScore":<0-100>,"comment":"string","suggestionsForTeacher":["string"],"aiDetected":<true|false>,"aiEvidence":["string"]}], "summary":"string (3-4 frases)", "strengths":["string"], "weaknesses":["string"], "suggestions":["string"], "aiUsage":{"detected":<true|false>,"evidence":["string"],"declaredByStudent":<true|false>,"aiUsagePercent":<0-100>,"aiUsageBar":"string of 10 chars using "█" for filled and "░" for empty" ,"confidence":<0.0-1.0>}, "confidence":<0.0-1.0> } - NO agregues texto fuera del JSON.';
 
+      // Prefer approved context; if not available, fall back to last extracted context
+      const approvedContext =
+        material &&
+        material.aiResult &&
+        material.aiResult.contextApproved &&
+        (material.aiResult.contextApproved.context ||
+          material.aiResult.contextApproved);
+      const extractedContext =
+        material &&
+        material.aiResult &&
+        material.aiResult.context &&
+        material.aiResult.context.parsed
+          ? material.aiResult.context.parsed
+          : null;
+
+      // Prefer approved rubric; if not available, fall back to last parsed rubric
+      const approvedRubric =
+        material &&
+        material.aiResult &&
+        material.aiResult.rubricApproved &&
+        (material.aiResult.rubricApproved.rubric ||
+          material.aiResult.rubricApproved);
+      const parsedRubric =
+        material &&
+        material.aiResult &&
+        material.aiResult.rubricParsed &&
+        material.aiResult.rubricParsed.parsed
+          ? material.aiResult.rubricParsed.parsed
+          : null;
+
       const promptText =
-        `Eres un sistema de evaluación académica determinista. IMPORTANTE: Siempre debes producir el mismo resultado para el mismo contenido de entrada.\n\n` +
+        `Actuarás como mi asistente docente evaluador. Tu único objetivo es analizar los materiales de un estudiante que te proporcionaré y evaluarlos estrictamente contra los criterios de la rúbrica que te detallo a continuación.\n\n` +
         `INSTRUCCIONES DE CÁLCULO DE NOTA FINAL:\n` +
-        `1. Calcula scorePercent como el promedio ponderado de evaluationAssessment de todos los criterios (0-100)\n` +
+        `1. Calcula scorePercent como el PROMEDIO PONDERADO usando weightPercent definido en la rúbrica aprobada (o parseada). Si no hay pesos, usa promedio simple.\n` +
         `2. Convierte scorePercent a escala chilena usando EXACTAMENTE esta fórmula: finalScore = 1.0 + (scorePercent / 100) * 6.0\n` +
         `3. Redondea finalScore a 1 decimal (ej: 6.8, 5.4, 4.0)\n` +
         `4. NUNCA uses valores subjetivos o estimaciones - sigue la fórmula matemática estricta\n\n` +
         `${requiredResponseFormat}\n\n` +
+        // Fuente de verdad #1: rúbrica en JSON (aprobada o parseada)
+        `${
+          approvedRubric
+            ? `--- RUBRICA(JSON) APROBADA ---\n${JSON.stringify(
+                approvedRubric
+              )}\n\n`
+            : parsedRubric
+            ? `--- RUBRICA(JSON) PARSEADA ---\n${JSON.stringify(
+                parsedRubric
+              )}\n\n`
+            : ""
+        }` +
+        // Fuente de verdad #2: contexto del estudiante (aprobado o extraído)
+        `${
+          approvedContext
+            ? `--- CONTEXTO VALIDADO ---\n${JSON.stringify(
+                approvedContext
+              )}\n\n`
+            : extractedContext
+            ? `--- CONTEXTO EXTRAÍDO (sin aprobar) ---\n${JSON.stringify(
+                extractedContext
+              )}\n\n`
+            : ""
+        }` +
         `--- RÚBRICA ---\n${normRub || "(no hay rúbrica)"}\n\n` +
         `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
         `INSTRUCCIONES: ${renderedInstruction}\n\n` +
@@ -1301,19 +1246,20 @@ app.post(
         `- NO uses palabras subjetivas como "probablemente", "parece", "aproximadamente"\n` +
         `- Basa CADA evaluationAssessment en criterios medibles del texto\n` +
         `- Aplica la fórmula de conversión de nota EXACTAMENTE como se especificó\n` +
-        `- Si el mismo texto se evalúa dos veces, DEBE dar el mismo resultado`;
+        `- Si el mismo texto se evalúa dos veces, DEBE dar el mismo resultado\n` +
+        `- La evaluación del estudiante y sus materiales son la única evidencia que puedes usar para determinar si el estudiante cumplió o no con los criterios de la rúbrica.`;
 
       // Call the same AI helper used elsewhere in file
       try {
         const { GoogleGenAI } = require("@google/genai");
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
         const result = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: "gemini-2.5-pro",
           contents: promptText,
           generationConfig: {
             temperature: 0,
             topK: 1,
-            topP: 0.95,
+            topP: 0.5,
             maxOutputTokens: 2048,
             candidateCount: 1,
             responseMimeType: "application/json",
@@ -1474,6 +1420,970 @@ app.post(
           error: aiErr && (aiErr.message || aiErr),
         });
       }
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Parse rubric (Fuente de verdad #1)
+// POST /api/courses/:id/materials/:index/rubric/parse
+app.post(
+  "/api/courses/:id/materials/:index/rubric/parse",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      // Only teacher of course or admin
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const rubFile = material.rubric
+        ? path.resolve(uploadsDir, material.rubric)
+        : null;
+
+      async function extractText(filePath) {
+        if (!filePath || !fs.existsSync(filePath)) return "";
+        const ext = (filePath || "").split(".").pop().toLowerCase();
+        try {
+          if (ext === "pdf") {
+            const pdfParse = require("pdf-parse");
+            const data = await pdfParse(fs.readFileSync(filePath));
+            return (data && data.text) || "";
+          } else if (ext === "docx" || ext === "doc") {
+            const mammoth = require("mammoth");
+            const r = await mammoth.extractRawText({ path: filePath });
+            return r && r.value ? r.value : "";
+          }
+        } catch (e) {
+          console.warn("Rubric extraction failed", e && (e.message || e));
+        }
+        return "";
+      }
+
+      const rubText = rubFile ? await extractText(rubFile) : "";
+      const normRub = normalizeForAI(rubText || "");
+
+      const requiredFormat =
+        'RESPONDE SOLO CON UN JSON VALIDO EXACTO: {"criteria":[{"code":"string","name":"string","description":"string","weightPercent":<0-100>}], "notes":"string opcional"} - SIN TEXTO FUERA DEL JSON.';
+
+      const prompt =
+        `Eres un parser determinista de rúbricas. Extrae criterios con sus nombres completos, descripciones y ponderaciones (weightPercent).\n` +
+        `Si la rúbrica no trae pesos, infiere pesos PROPORCIONALES y normaliza para que sumen 100 (distribución uniforme si no hay señales).\n` +
+        `No crees criterios nuevos que no existan en el texto.\n\n` +
+        `${requiredFormat}\n\n` +
+        `--- RÚBRICA (texto) ---\n${normRub || "(sin rúbrica)"}`;
+
+      try {
+        const { GoogleGenAI } = require("@google/genai");
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+        const result = await ai.models.generateContent({
+          model: "gemini-2.5-pro",
+          contents: prompt,
+          generationConfig: {
+            temperature: 0,
+            topK: 1,
+            topP: 0.95,
+            maxOutputTokens: 1024,
+            candidateCount: 1,
+            responseMimeType: "application/json",
+          },
+        });
+
+        let textOut = "";
+        if (result && result.candidates && Array.isArray(result.candidates)) {
+          const cand = result.candidates[0];
+          if (cand && cand.content) {
+            const c = cand.content;
+            if (typeof c === "string") textOut = c;
+            else if (c.parts && Array.isArray(c.parts))
+              textOut = c.parts.map((p) => p.text || "").join("\n");
+            else if (typeof c === "object") textOut = JSON.stringify(c);
+          }
+        }
+
+        let parsed = null;
+        try {
+          parsed = JSON.parse(textOut.trim());
+        } catch (e) {
+          parsed = null;
+        }
+
+        material.aiResult = material.aiResult || {};
+        material.aiResult.rubricParsed = {
+          ok: !!parsed,
+          status: parsed ? 200 : 206,
+          body: result,
+          parsed,
+          raw: { rawText: textOut, rawCandidates: result?.candidates || null },
+          promptUsed: prompt,
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.json({ ok: true, rubric: material.aiResult.rubricParsed });
+      } catch (aiErr) {
+        console.error(
+          "Rubric parse AI error",
+          aiErr && (aiErr.message || aiErr)
+        );
+        material.aiResult = material.aiResult || {};
+        material.aiResult.rubricParsed = {
+          ok: false,
+          error: aiErr && (aiErr.message || aiErr),
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.status(500).json({ message: "Rubric parse failed" });
+      }
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Approve rubric (teacher may edit)
+// POST /api/courses/:id/materials/:index/rubric/approve  Body: { rubric?: object }
+app.post(
+  "/api/courses/:id/materials/:index/rubric/approve",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const provided = req.body && req.body.rubric ? req.body.rubric : null;
+      const parsed =
+        material.aiResult &&
+        material.aiResult.rubricParsed &&
+        material.aiResult.rubricParsed.parsed
+          ? material.aiResult.rubricParsed.parsed
+          : null;
+      if (!provided && !parsed) {
+        return res.status(400).json({
+          message:
+            "No hay rúbrica para aprobar. Ejecuta parseo de rúbrica primero o envía una rúbrica en el body.",
+        });
+      }
+
+      material.aiResult = material.aiResult || {};
+      material.aiResult.rubricApproved = {
+        by: req.user && req.user.id,
+        approvedAt: new Date(),
+        source: provided ? "teacher_edited" : "parsed",
+        rubric: provided || parsed,
+      };
+      await course.save();
+      return res.json({
+        ok: true,
+        rubricApproved: material.aiResult.rubricApproved,
+      });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Optional forensics: AI usage and plagiarism quick pass
+// POST /api/courses/:id/materials/:index/analyze/forensics
+app.post(
+  "/api/courses/:id/materials/:index/analyze/forensics",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const evalFile = material.evaluation
+        ? path.resolve(uploadsDir, material.evaluation)
+        : null;
+      async function extractText(filePath) {
+        if (!filePath || !fs.existsSync(filePath)) return "";
+        const ext = (filePath || "").split(".").pop().toLowerCase();
+        try {
+          if (ext === "pdf") {
+            const pdfParse = require("pdf-parse");
+            const data = await pdfParse(fs.readFileSync(filePath));
+            return (data && data.text) || "";
+          } else if (ext === "docx" || ext === "doc") {
+            const mammoth = require("mammoth");
+            const r = await mammoth.extractRawText({ path: filePath });
+            return r && r.value ? r.value : "";
+          }
+        } catch (e) {
+          console.warn("Material extraction failed", e && (e.message || e));
+        }
+        return "";
+      }
+      const evalText = evalFile ? await extractText(evalFile) : "";
+      const normEval = normalizeForAI(evalText || "");
+
+      const required =
+        'RESPONDE SOLO CON JSON: {"aiUsage":{"detected":<bool>,"signals":["string"],"aiUsagePercent":<0-100>,"confidence":<0-1>},"plagiarism":{"riskPercent":<0-100>,"matchedFragments":[{"snippet":"string","reason":"string"}],"confidence":<0-1>}}';
+      const prompt = `Eres un analista forense de textos académicos. Detecta señales de uso de IA y posibles indicios de plagio solo con el texto provisto (no uses conocimiento externo).\n\n${required}\n\n--- EVALUACIÓN ---\n${normEval}`;
+
+      try {
+        const { GoogleGenAI } = require("@google/genai");
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+        const result = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: prompt,
+          generationConfig: {
+            temperature: 0,
+            topK: 1,
+            topP: 0.95,
+            maxOutputTokens: 1024,
+            candidateCount: 1,
+            responseMimeType: "application/json",
+          },
+        });
+
+        let textOut = "";
+        if (result && result.candidates && Array.isArray(result.candidates)) {
+          const cand = result.candidates[0];
+          if (cand && cand.content) {
+            const c = cand.content;
+            if (typeof c === "string") textOut = c;
+            else if (c.parts && Array.isArray(c.parts))
+              textOut = c.parts.map((p) => p.text || "").join("\n");
+            else if (typeof c === "object") textOut = JSON.stringify(c);
+          }
+        }
+        let parsed = null;
+        try {
+          parsed = JSON.parse(textOut.trim());
+        } catch (e) {
+          parsed = null;
+        }
+
+        material.aiResult = material.aiResult || {};
+        material.aiResult.forensics = {
+          ok: !!parsed,
+          status: parsed ? 200 : 206,
+          body: result,
+          parsed,
+          raw: { rawText: textOut, rawCandidates: result?.candidates || null },
+          promptUsed: prompt,
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.json({ ok: true, forensics: material.aiResult.forensics });
+      } catch (aiErr) {
+        console.error("Forensics AI error", aiErr && (aiErr.message || aiErr));
+        material.aiResult = material.aiResult || {};
+        material.aiResult.forensics = {
+          ok: false,
+          error: aiErr && (aiErr.message || aiErr),
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.status(500).json({ message: "Forensics failed" });
+      }
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Context-extract endpoint (human-in-the-loop step 1)
+// POST /api/courses/:id/materials/:index/context
+// Returns a structured JSON with detected criteria, evidence snippets and a confidence score
+app.post(
+  "/api/courses/:id/materials/:index/context",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      // Only teacher of course or admin can request context extraction
+      const userId = req.user && req.user.id;
+      console.log(
+        `[context] request course=${req.params.id} index=${idx} eval=${material.evaluation} rub=${material.rubric} requester=${userId}`
+      );
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const evalFile = material.evaluation
+        ? path.resolve(uploadsDir, material.evaluation)
+        : null;
+      const rubFile = material.rubric
+        ? path.resolve(uploadsDir, material.rubric)
+        : null;
+
+      async function extractText(filePath) {
+        if (!filePath || !fs.existsSync(filePath)) return "";
+        const ext = (filePath || "").split(".").pop().toLowerCase();
+        try {
+          if (ext === "pdf") {
+            const pdfParse = require("pdf-parse");
+            const data = await pdfParse(fs.readFileSync(filePath));
+            return (data && data.text) || "";
+          } else if (ext === "docx" || ext === "doc") {
+            const mammoth = require("mammoth");
+            const r = await mammoth.extractRawText({ path: filePath });
+            return r && r.value ? r.value : "";
+          }
+        } catch (e) {
+          console.warn("Material extraction failed", e && (e.message || e));
+        }
+        return "";
+      }
+
+      const evalText = evalFile ? await extractText(evalFile) : "";
+      const rubText = rubFile ? await extractText(rubFile) : "";
+
+      const normEval = normalizeForAI(evalText || "");
+      const normRub = normalizeForAI(rubText || "");
+
+      const requiredResponseFormat =
+        'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"extractedContent":{"summary":"string","mainClaims":["string"],"keyData":["string"],"notableQuotes":["string"],"structure":"string"},"confidence":<0.0-1.0>} - NO agregues texto fuera del JSON.';
+
+      const promptText =
+        `Eres un extractor de contenido académico. Tu tarea es identificar y extraer el contenido relevante de la evaluación (no hacer mapeo a la rúbrica). El objetivo es producir un resumen objetivo del texto de la evaluación, listar las afirmaciones o "main claims" del estudiante, extraer datos claves (números, tablas, resultados), y proporcionar 2-4 citas/texto relevante que sirvan como evidencia. Debes responder SOLO con JSON válido siguiendo la estructura solicitada y nada más.\n\n` +
+        `${requiredResponseFormat}\n\n` +
+        `--- EVALUACIÓN (texto normalizado) ---\n${
+          normEval || "(no hay evaluación)"
+        }\n\n` +
+        `INSTRUCCIONES:\n` +
+        `1) "extractedContent.summary": escribe 2-4 frases que describan objetivamente el contenido y propósito de la evaluación (qué hizo el estudiante, metodología, resultados principales).\n` +
+        `2) "extractedContent.mainClaims": lista corta con las principales afirmaciones o conclusiones expresadas por el estudiante (cada item una oración corta).\n` +
+        `3) "extractedContent.keyData": extrae valores numéricos, porcentajes, métricas, o resultados importantes mencionados. Cada item debe ser una breve frase.\n` +
+        `4) "extractedContent.notableQuotes": incluye 2-4 fragmentos textuales copiadas de la evaluación (máx 200 caracteres cada una) que ilustren las afirmaciones o hallazgos.\n` +
+        `5) "extractedContent.structure": una frase que describa la estructura del documento (ej: "Introducción, Metodología, Resultados, Conclusión").\n` +
+        `6) "confidence": número entre 0.0 y 1.0 que exprese cuánta certeza tienes en que estos elementos representan fielmente el contenido del documento.\n` +
+        `7) NO intentes mapear a la rúbrica ni producir puntajes — eso se hace en la etapa de análisis final.\n` +
+        `8) NO agregues texto fuera del JSON. Sigue el formato exactamente.`;
+      try {
+        const { GoogleGenAI } = require("@google/genai");
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+        const result = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: promptText,
+          generationConfig: {
+            temperature: 0,
+            topK: 1,
+            topP: 0.5,
+            maxOutputTokens: 1024,
+            candidateCount: 1,
+            responseMimeType: "application/json",
+          },
+        });
+
+        // extract text from candidate
+        let textOut = "";
+        if (result && result.candidates && Array.isArray(result.candidates)) {
+          const cand = result.candidates[0];
+          if (cand && cand.content) {
+            const c = cand.content;
+            if (typeof c === "string") textOut = c;
+            else if (c.parts && Array.isArray(c.parts))
+              textOut = c.parts.map((p) => p.text || "").join("\n");
+            else if (typeof c === "object") textOut = JSON.stringify(c);
+          }
+        }
+
+        // helper to find JSON
+        function extractJsonCandidate(t) {
+          if (!t || typeof t !== "string") return null;
+          const trimmed = t.trim();
+          if (/^[\[{]/.test(trimmed)) {
+            try {
+              return JSON.parse(trimmed);
+            } catch (e) {
+              // continue
+            }
+          }
+          const jsonMatch = String(t || "").match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            try {
+              return JSON.parse(jsonMatch[0]);
+            } catch (e) {
+              return null;
+            }
+          }
+          return null;
+        }
+
+        let parsed = extractJsonCandidate(textOut);
+        const rawDebug = {
+          rawText: textOut,
+          rawCandidates: result && result.candidates ? result.candidates : null,
+        };
+
+        // Persist under material.aiResult.context
+        material.aiResult = material.aiResult || {};
+        material.aiResult.context = {
+          ok: !!parsed,
+          status: parsed ? 200 : 206,
+          body: result,
+          parsed: parsed,
+          raw: rawDebug,
+          promptUsed: promptText,
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.json({ ok: true, context: material.aiResult.context });
+      } catch (aiErr) {
+        console.error(
+          "Context extract AI error",
+          aiErr && (aiErr.message || aiErr)
+        );
+        material.aiResult = material.aiResult || {};
+        material.aiResult.context = {
+          ok: false,
+          error: aiErr && (aiErr.message || aiErr),
+          promptUsed: promptText,
+          by: req.user && req.user.id,
+          analyzedAt: new Date(),
+        };
+        await course.save();
+        return res.status(500).json({
+          message: "Context extraction failed",
+          error: aiErr && (aiErr.message || aiErr),
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Approve or save a teacher-edited context: POST /api/courses/:id/materials/:index/context/approve
+// Body: { context?: <object> }  - if omitted, the endpoint will use the last extracted context (material.aiResult.context.parsed)
+app.post(
+  "/api/courses/:id/materials/:index/context/approve",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      // Only teacher of course or admin can approve context
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      // Prefer explicit context in body (teacher may edit it), otherwise fall back to last parsed context
+      const provided = req.body && req.body.context ? req.body.context : null;
+      const sourceParsed =
+        material.aiResult &&
+        material.aiResult.context &&
+        material.aiResult.context.parsed
+          ? material.aiResult.context.parsed
+          : null;
+
+      if (!provided && !sourceParsed) {
+        return res.status(400).json({
+          message:
+            "No hay contexto para aprobar. Ejecuta extracción de contexto primero o envía un contexto en el body.",
+        });
+      }
+
+      const toSave = provided || sourceParsed;
+
+      // Persist approved context
+      material.aiResult = material.aiResult || {};
+      material.aiResult.contextApproved = {
+        by: req.user && req.user.id,
+        approvedAt: new Date(),
+        source: provided ? "teacher_edited" : "extracted",
+        context: toSave,
+      };
+
+      await course.save();
+      return res.json({
+        ok: true,
+        contextApproved: material.aiResult.contextApproved,
+      });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Teacher override: permite al docente editar nota y feedback manualmente
+// POST /api/courses/:id/materials/:index/override
+// Body: { finalScore?: number, feedback?: string, summary?: string, strengths?: [], weaknesses?: [], suggestions?: [] }
+app.post(
+  "/api/courses/:id/materials/:index/override",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      // Only teacher of course or admin can override
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const {
+        finalScore,
+        feedback,
+        summary,
+        strengths,
+        weaknesses,
+        suggestions,
+      } = req.body;
+
+      // Validate finalScore if provided
+      if (
+        finalScore !== undefined &&
+        (typeof finalScore !== "number" || finalScore < 1.0 || finalScore > 7.0)
+      ) {
+        return res.status(400).json({
+          message: "finalScore debe ser un número entre 1.0 y 7.0",
+        });
+      }
+
+      // Build override object with provided fields
+      const override = {
+        by: userId,
+        editedAt: new Date(),
+      };
+      if (finalScore !== undefined) override.finalScore = finalScore;
+      if (feedback !== undefined) override.feedback = feedback;
+      if (summary !== undefined) override.summary = summary;
+      if (strengths !== undefined) override.strengths = strengths;
+      if (weaknesses !== undefined) override.weaknesses = weaknesses;
+      if (suggestions !== undefined) override.suggestions = suggestions;
+
+      // Merge with existing override to preserve fields not being updated
+      material.teacherOverride = {
+        ...(material.teacherOverride || {}),
+        ...override,
+      };
+
+      await course.save();
+      return res.json({ ok: true, teacherOverride: material.teacherOverride });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Publish material to student (change status to 'published')
+// POST /api/courses/:id/materials/:index/publish
+// Body: { studentIds?: string[] } (array de IDs de estudiantes a quienes publicar)
+app.post(
+  "/api/courses/:id/materials/:index/publish",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      console.log("[PUBLISH DEBUG] Request body:", req.body);
+      console.log("[PUBLISH DEBUG] Course ID:", req.params.id);
+      console.log("[PUBLISH DEBUG] Material index:", req.params.index);
+
+      const course = await Course.findById(req.params.id);
+      if (!course) {
+        console.log("[PUBLISH DEBUG] Course not found");
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      ) {
+        console.log("[PUBLISH DEBUG] Invalid material index");
+        return res.status(400).json({ message: "Índice de material inválido" });
+      }
+
+      const material = course.materials[idx];
+      console.log("[PUBLISH DEBUG] Material before update:", {
+        status: material.status,
+        publishedAt: material.publishedAt,
+        publishedToStudents: material.publishedToStudents,
+      });
+
+      // Only teacher of course or admin can publish
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador") {
+        console.log("[PUBLISH DEBUG] User not authorized");
+        return res.status(403).json({ message: "No autorizado" });
+      }
+
+      // Validate studentIds if provided
+      const { studentIds } = req.body;
+      console.log("[PUBLISH DEBUG] Student IDs from request:", studentIds);
+
+      if (studentIds && Array.isArray(studentIds)) {
+        // Verify all students are enrolled in the course
+        const enrolledStudentIds = (course.students || []).map((s) =>
+          String(s)
+        );
+        console.log("[PUBLISH DEBUG] Enrolled students:", enrolledStudentIds);
+
+        const invalidStudents = studentIds.filter(
+          (id) => !enrolledStudentIds.includes(String(id))
+        );
+        if (invalidStudents.length > 0) {
+          console.log("[PUBLISH DEBUG] Invalid students:", invalidStudents);
+          return res.status(400).json({
+            message: "Algunos estudiantes no están inscritos en este curso",
+          });
+        }
+      }
+
+      // Update status and metadata
+      material.status = "published";
+      material.publishedAt = new Date();
+      material.publishedBy = userId;
+
+      // Store which students should receive this evaluation
+      if (studentIds && Array.isArray(studentIds) && studentIds.length > 0) {
+        material.publishedToStudents = studentIds;
+      }
+
+      console.log("[PUBLISH DEBUG] Material after update (before save):", {
+        status: material.status,
+        publishedAt: material.publishedAt,
+        publishedToStudents: material.publishedToStudents,
+      });
+
+      await course.save();
+      console.log("[PUBLISH DEBUG] Course saved successfully");
+
+      // TODO: En el futuro, enviar notificación a los estudiantes seleccionados
+      // por email, push notification, etc.
+
+      const response = {
+        ok: true,
+        status: material.status,
+        publishedAt: material.publishedAt,
+        publishedToStudents: material.publishedToStudents || [],
+      };
+      console.log("[PUBLISH DEBUG] Sending response:", response);
+
+      return res.json(response);
+    } catch (err) {
+      console.error("[PUBLISH DEBUG] Error:", err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Update material status (pending_review, published)
+// PATCH /api/courses/:id/materials/:index/status
+// Body: { status: "pending_review" | "published" }
+app.patch(
+  "/api/courses/:id/materials/:index/status",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const material = course.materials[idx];
+
+      // Only teacher of course or admin can change status
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const { status } = req.body;
+      if (!status || !["pending_review", "published"].includes(status)) {
+        return res.status(400).json({
+          message: 'status debe ser "pending_review" o "published"',
+        });
+      }
+
+      material.status = status;
+      // If changing to published, set publishedAt and publishedBy
+      if (status === "published") {
+        material.publishedAt = new Date();
+        material.publishedBy = userId;
+      }
+
+      await course.save();
+      return res.json({ ok: true, status: material.status });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Debug endpoint: Get all users with their profiles (TEMPORARY - REMOVE IN PRODUCTION)
+app.get("/api/users/all", authenticate, async (req, res) => {
+  try {
+    // Only admins can see all users
+    if (req.user.perfil !== "Administrador" && req.user.perfil !== "Docente") {
+      return res.status(403).json({ message: "No autorizado" });
+    }
+
+    const users = await User.find({})
+      .select("_id nombre apellido correo rut perfil")
+      .limit(100);
+
+    const byPerfil = users.reduce((acc, user) => {
+      const p = user.perfil || "undefined";
+      if (!acc[p]) acc[p] = 0;
+      acc[p]++;
+      return acc;
+    }, {});
+
+    console.log("[DEBUG] Users by perfil:", byPerfil);
+    return res.json({ total: users.length, byPerfil, users });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Add student to course
+// POST /api/courses/:id/students
+// Body: { studentId: string }
+app.post(
+  "/api/courses/:id/students",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const courseId = req.params.id;
+      const { studentId } = req.body;
+
+      if (!studentId) {
+        return res.status(400).json({ message: "studentId es requerido" });
+      }
+
+      const course = await Course.findById(courseId);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      // Only teacher of course or admin can add students
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador") {
+        return res.status(403).json({ message: "No autorizado" });
+      }
+
+      // Verify student exists and is a student
+      const student = await User.findById(studentId);
+      if (!student) {
+        return res.status(404).json({ message: "Estudiante no encontrado" });
+      }
+      if (student.perfil !== "Estudiante") {
+        return res
+          .status(400)
+          .json({ message: "El usuario no es un estudiante" });
+      }
+
+      // Check if student is already in the course
+      const alreadyEnrolled = (course.students || []).some(
+        (s) => String(s) === String(studentId)
+      );
+      if (alreadyEnrolled) {
+        return res
+          .status(400)
+          .json({ message: "El estudiante ya está inscrito en este curso" });
+      }
+
+      // Add student to course
+      course.students.push(studentId);
+      await course.save();
+
+      // Populate and return updated student list
+      const updatedCourse = await Course.findById(courseId).populate(
+        "students",
+        "nombre apellido correo rut"
+      );
+
+      return res.json({
+        ok: true,
+        message: "Estudiante agregado exitosamente",
+        students: updatedCourse.students,
+      });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Remove student from course
+// DELETE /api/courses/:id/students/:studentId
+app.delete(
+  "/api/courses/:id/students/:studentId",
+  authenticate,
+  async (req, res) => {
+    try {
+      const courseId = req.params.id;
+      const studentId = req.params.studentId;
+
+      const course = await Course.findById(courseId);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      // Only teacher of course or admin can remove students
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador") {
+        return res.status(403).json({ message: "No autorizado" });
+      }
+
+      // Check if student is in the course
+      const studentIndex = (course.students || []).findIndex(
+        (s) => String(s) === String(studentId)
+      );
+      if (studentIndex === -1) {
+        return res
+          .status(404)
+          .json({ message: "El estudiante no está inscrito en este curso" });
+      }
+
+      // Remove student from course
+      course.students.splice(studentIndex, 1);
+      await course.save();
+
+      // Populate and return updated student list
+      const updatedCourse = await Course.findById(courseId).populate(
+        "students",
+        "nombre apellido correo rut"
+      );
+
+      return res.json({
+        ok: true,
+        message: "Estudiante removido exitosamente",
+        students: updatedCourse.students,
+      });
     } catch (err) {
       console.error(err);
       return res.status(500).json({ message: "Error interno" });

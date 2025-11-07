@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, memo } from "react";
+import { useEffect, useState, useMemo, memo } from "react";
 import "../pages/styles/RegisterStyle.css";
 import "../pages/styles/TeacherPanel.css";
 import "../pages/styles/TeacherPanelForm.css";
@@ -122,32 +122,33 @@ export default function TeacherPanel() {
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [modalContent, setModalContent] = useState<any>(null);
+  const [modalMaterial, setModalMaterial] = useState<any>(null);
+  // modalOpenMode: 'upload' when opened right after an upload (auto-extract context),
+  // 'view' when opened from history/view-analysis (do not auto-extract)
+  const [modalOpenMode, setModalOpenMode] = useState<"upload" | "view" | null>(
+    null
+  );
   const [showRubricDetails, setShowRubricDetails] = useState(false);
-  const [showDebug, setShowDebug] = useState(false);
-  // Memoize heavy stringification and extractor output only when debug panel is open
-  const rawExtractor = useMemo(() => {
-    if (!showDebug || !modalContent || !modalContent.body) return null;
-    try {
-      return modalContent.body._extractor
-        ? String(modalContent.body._extractor)
-        : null;
-    } catch (e) {
-      return null;
-    }
-  }, [modalContent, showDebug]);
+  const [contextLoading, setContextLoading] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [startingEval, setStartingEval] = useState(false);
+  const [editedContextJson, setEditedContextJson] = useState<string>("");
+  const [rubricParsing, setRubricParsing] = useState(false);
+  const [approvingRubric, setApprovingRubric] = useState(false);
 
-  const rawBodyString = useMemo(() => {
-    if (!showDebug || !modalContent || !modalContent.body) return null;
-    try {
-      return JSON.stringify(modalContent.body, null, 2);
-    } catch (e) {
-      try {
-        return String(modalContent.body);
-      } catch (ee) {
-        return null;
-      }
-    }
-  }, [modalContent, showDebug]);
+  // Teacher override state
+  const [editingOverride, setEditingOverride] = useState(false);
+  const [overrideFinalScore, setOverrideFinalScore] = useState<string>("");
+  const [overrideFeedback, setOverrideFeedback] = useState<string>("");
+  const [overrideSummary, setOverrideSummary] = useState<string>("");
+  const [overrideStrengths, setOverrideStrengths] = useState<string>("");
+  const [overrideWeaknesses, setOverrideWeaknesses] = useState<string>("");
+  const [overrideSuggestions, setOverrideSuggestions] = useState<string>("");
+  const [savingOverride, setSavingOverride] = useState(false);
+
+  // Status management state
+  const [currentStatus, setCurrentStatus] = useState<string>("pending_review");
+  const [publishing, setPublishing] = useState(false);
 
   // Compute a final grade to display in the sidebar.
   // Logic:
@@ -157,6 +158,13 @@ export default function TeacherPanel() {
   // - Else if parsed.items with evaluationAssessment exist, calculate average and map
   // - Passing threshold: 4.0
   const gradeInfo = useMemo(() => {
+    // Check for teacher override first
+    if (modalMaterial?.teacherOverride?.finalScore != null) {
+      const grade = modalMaterial.teacherOverride.finalScore;
+      const passing = grade >= 4.0;
+      return { grade, source: "Editado por docente", passing };
+    }
+
     const parsed =
       modalContent && modalContent.parsed ? modalContent.parsed : null;
     if (!parsed) return null;
@@ -194,7 +202,7 @@ export default function TeacherPanel() {
     }
     const passing = grade != null ? grade >= 4.0 : null;
     return { grade, source, passing };
-  }, [modalContent]);
+  }, [modalContent, modalMaterial]);
 
   // Fetch courses on mount
   useEffect(() => {
@@ -258,6 +266,593 @@ export default function TeacherPanel() {
     }
   }
 
+  // Helper: find the material index on server by matching uploaded filenames or createdAt
+  async function findMaterialIndexOnServer(material: any) {
+    if (!selectedCourse) throw new Error("No course selected");
+    const token = localStorage.getItem("token");
+    const resM = await fetch(
+      `http://localhost:4000/api/courses/${selectedCourse._id}/materials`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const mats = await resM.json();
+    const foundIndex = (mats || []).findIndex(
+      (x: any) =>
+        String(x.createdAt) === String(material.createdAt) ||
+        x.evaluationUrl?.endsWith("/" + material.evaluation) ||
+        x.rubricUrl?.endsWith("/" + material.rubric)
+    );
+    return { foundIndex, mats };
+  }
+
+  // Reload course data from server
+  async function reloadCourse() {
+    if (!selectedCourse) return;
+    try {
+      const token = localStorage.getItem("token");
+      const userId = localStorage.getItem("userId");
+
+      console.log("[RELOAD] Fetching courses for user:", userId);
+      // Reload all courses
+      const resp = await fetch(
+        `http://localhost:4000/api/courses?teacher=${userId}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      if (resp.ok) {
+        const courses = await resp.json();
+        console.log("[RELOAD] Received courses:", courses.length);
+        const updatedCourse = courses.find(
+          (c: any) => c._id === selectedCourse._id
+        );
+        console.log("[RELOAD] Updated course found:", !!updatedCourse);
+        if (updatedCourse) {
+          console.log(
+            "[RELOAD] Updated course materials:",
+            updatedCourse.materials?.length
+          );
+          setSelectedCourse(updatedCourse);
+          setMaterials(updatedCourse.materials || []);
+
+          // If modal is open, update the modal material with fresh data
+          if (modalMaterial) {
+            console.log("[RELOAD] Looking for updated material...");
+            const updatedMaterial = (updatedCourse.materials || []).find(
+              (m: any) =>
+                String(m.createdAt) === String(modalMaterial.createdAt) ||
+                m.evaluation === modalMaterial.evaluation
+            );
+            console.log("[RELOAD] Updated material found:", !!updatedMaterial);
+            if (updatedMaterial) {
+              console.log(
+                "[RELOAD] Updated material status:",
+                updatedMaterial.status
+              );
+              console.log(
+                "[RELOAD] Updated material publishedToStudents:",
+                updatedMaterial.publishedToStudents
+              );
+              setModalMaterial(updatedMaterial);
+              setCurrentStatus(updatedMaterial.status || "pending_review");
+            }
+          }
+        }
+      } else {
+        console.log("[RELOAD] Failed to fetch courses:", resp.status);
+      }
+    } catch (err) {
+      console.error("[RELOAD] Error reloading course:", err);
+    }
+  }
+
+  async function runContextExtractForModal() {
+    if (!modalMaterial) return;
+    setContextLoading(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/context`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({}),
+        }
+      );
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al extraer contexto");
+      }
+      const payload = await resp.json();
+      const ctx = payload && payload.context ? payload.context : null;
+      setModalContent((prev: any) => ({ ...(prev || {}), context: ctx }));
+      setModalMaterial((m: any) => ({
+        ...(m || {}),
+        aiResult: { ...(m.aiResult || {}), context: ctx },
+      }));
+      setEditedContextJson(
+        ctx && ctx.parsed ? JSON.stringify(ctx.parsed, null, 2) : ""
+      );
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setContextLoading(false);
+    }
+  }
+
+  async function approveContextForModal(useEdited = false) {
+    if (!modalMaterial) return;
+    setApproving(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+      const body =
+        useEdited && editedContextJson
+          ? { context: JSON.parse(editedContextJson) }
+          : {};
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/context/approve`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al aprobar contexto");
+      }
+      const payload = await resp.json();
+      const approved =
+        payload && payload.contextApproved ? payload.contextApproved : null;
+      // update local state
+      setModalMaterial((m: any) => ({
+        ...(m || {}),
+        aiResult: { ...(m.aiResult || {}), contextApproved: approved },
+      }));
+      setModalContent((prev: any) => ({
+        ...(prev || {}),
+        contextApproved: approved,
+      }));
+      alert("Contexto aprobado");
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  async function runRubricParseForModal() {
+    if (!modalMaterial) return;
+    setRubricParsing(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/rubric/parse`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al parsear rúbrica");
+      }
+      const payload = await resp.json();
+      const parsed = payload && payload.rubric ? payload.rubric : null;
+      setModalMaterial((m: any) => ({
+        ...(m || {}),
+        aiResult: { ...(m?.aiResult || {}), rubricParsed: parsed },
+      }));
+      setModalContent((prev: any) => ({
+        ...(prev || {}),
+        rubricParsed: parsed,
+      }));
+      alert("Rúbrica parseada");
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setRubricParsing(false);
+    }
+  }
+
+  async function approveRubricForModal() {
+    if (!modalMaterial) return;
+    setApprovingRubric(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+      // For now, we approve whatever was parsed; editing UI can be added later
+      const body: any = {};
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/rubric/approve`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al aprobar rúbrica");
+      }
+      const payload = await resp.json();
+      const approved =
+        payload && payload.rubricApproved ? payload.rubricApproved : null;
+      setModalMaterial((m: any) => ({
+        ...(m || {}),
+        aiResult: { ...(m?.aiResult || {}), rubricApproved: approved },
+      }));
+      setModalContent((prev: any) => ({
+        ...(prev || {}),
+        rubricApproved: approved,
+      }));
+      alert("Rúbrica aprobada");
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setApprovingRubric(false);
+    }
+  }
+
+  async function startFinalEvaluationForModal() {
+    if (!modalMaterial) return;
+    setStartingEval(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/analyze`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({}),
+        }
+      );
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al ejecutar evaluación final");
+      }
+      // reload materials and update modal with new aiResult
+      const startTime = Date.now();
+      const POLL_INTERVAL = 3000; // Check every 3 seconds
+      const MAX_WAIT = 120000; // Wait for up to 2 minutes
+      let updated = null;
+
+      while (Date.now() - startTime < MAX_WAIT) {
+        await new Promise((r) => setTimeout(r, POLL_INTERVAL));
+        const fresh = await loadMaterials(selectedCourse._id);
+        const found = (fresh || [])[foundIndex];
+        // Check if the analysis has a final score, which indicates completion
+        if (
+          found &&
+          found.aiResult &&
+          found.aiResult.parsed &&
+          typeof found.aiResult.parsed.finalScore === "number"
+        ) {
+          updated = found;
+          break;
+        }
+      }
+
+      if (updated && updated.aiResult) {
+        setModalMaterial(updated);
+        setModalContent(updated.aiResult);
+        alert("Evaluación final completada");
+      } else {
+        alert(
+          "La evaluación se disparó pero el resultado aún no está listo. Revisa en unos segundos."
+        );
+      }
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setStartingEval(false);
+    }
+  }
+
+  // Open override editor and populate with current values
+  function openOverrideEditor() {
+    if (!modalMaterial) return;
+
+    // Prefer teacher override values, fallback to AI values
+    const override = modalMaterial.teacherOverride || {};
+    const aiParsed = modalMaterial.aiResult?.parsed || {};
+
+    setOverrideFinalScore(
+      override.finalScore?.toString() ||
+        aiParsed.finalScore?.toString() ||
+        gradeInfo?.grade?.toFixed(2) ||
+        ""
+    );
+    setOverrideSummary(override.summary || aiParsed.summary || "");
+    setOverrideStrengths(
+      override.strengths
+        ? Array.isArray(override.strengths)
+          ? override.strengths.join("\n")
+          : override.strengths
+        : aiParsed.strengths
+        ? aiParsed.strengths.join("\n")
+        : ""
+    );
+    setOverrideWeaknesses(
+      override.weaknesses
+        ? Array.isArray(override.weaknesses)
+          ? override.weaknesses.join("\n")
+          : override.weaknesses
+        : aiParsed.weaknesses
+        ? aiParsed.weaknesses.join("\n")
+        : ""
+    );
+    setOverrideSuggestions(
+      override.suggestions
+        ? Array.isArray(override.suggestions)
+          ? override.suggestions.join("\n")
+          : override.suggestions
+        : aiParsed.suggestions
+        ? aiParsed.suggestions.join("\n")
+        : ""
+    );
+    setOverrideFeedback(override.feedback || "");
+
+    setEditingOverride(true);
+  }
+
+  async function saveTeacherOverride() {
+    if (!modalMaterial) return;
+    setSavingOverride(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+
+      const body: any = {};
+
+      // Parse finalScore
+      const scoreNum = parseFloat(overrideFinalScore);
+      if (!isNaN(scoreNum) && scoreNum >= 1.0 && scoreNum <= 7.0) {
+        body.finalScore = scoreNum;
+      }
+
+      // Add text fields
+      if (overrideSummary.trim()) body.summary = overrideSummary.trim();
+      if (overrideFeedback.trim()) body.feedback = overrideFeedback.trim();
+
+      // Parse arrays from newline-separated strings
+      if (overrideStrengths.trim()) {
+        body.strengths = overrideStrengths
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      if (overrideWeaknesses.trim()) {
+        body.weaknesses = overrideWeaknesses
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      if (overrideSuggestions.trim()) {
+        body.suggestions = overrideSuggestions
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/override`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al guardar override");
+      }
+
+      const payload = await resp.json();
+
+      // Update local state
+      setModalMaterial((m: any) => ({
+        ...m,
+        teacherOverride: payload.teacherOverride,
+      }));
+
+      setEditingOverride(false);
+      alert("Cambios guardados correctamente");
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setSavingOverride(false);
+    }
+  }
+
+  // Toggle student selection for publishing
+  const toggleStudentSelection = (studentId: string) => {
+    setSelectedStudentsForPublish((prev) =>
+      prev.includes(studentId)
+        ? prev.filter((id) => id !== studentId)
+        : [...prev, studentId]
+    );
+  };
+
+  // Select all students
+  const selectAllStudents = () => {
+    if (selectedCourse?.students) {
+      setSelectedStudentsForPublish(
+        selectedCourse.students.map((s: any) => s._id)
+      );
+    }
+  };
+
+  // Deselect all students
+  const deselectAllStudents = () => {
+    setSelectedStudentsForPublish([]);
+  };
+
+  async function publishToStudent() {
+    if (!modalMaterial) return;
+
+    // Validate student selection
+    if (selectedStudentsForPublish.length === 0) {
+      alert(
+        "Debes seleccionar al menos un estudiante para publicar la evaluación"
+      );
+      return;
+    }
+
+    if (
+      !confirm(
+        `¿Publicar esta evaluación a ${selectedStudentsForPublish.length} estudiante(s)?`
+      )
+    )
+      return;
+
+    setPublishing(true);
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/publish`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            studentIds: selectedStudentsForPublish,
+          }),
+        }
+      );
+
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al publicar");
+      }
+
+      const payload = await resp.json();
+      console.log("[PUBLISH FRONTEND] Received payload:", payload);
+
+      // Update local state
+      setModalMaterial((m: any) => ({
+        ...m,
+        status: payload.status,
+        publishedAt: payload.publishedAt,
+        publishedToStudents: payload.publishedToStudents,
+      }));
+      setCurrentStatus(payload.status);
+
+      console.log("[PUBLISH FRONTEND] About to reload course...");
+      // Reload the course from server to ensure fresh data
+      await reloadCourse();
+      console.log("[PUBLISH FRONTEND] Course reloaded");
+
+      alert(
+        "Evaluación publicada correctamente a los estudiantes seleccionados"
+      );
+    } catch (err: any) {
+      console.error("[PUBLISH FRONTEND] Error:", err);
+      alert("Error: " + (err && (err.message || err)));
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function updateStatus(newStatus: string) {
+    if (!modalMaterial) return;
+
+    try {
+      const token = localStorage.getItem("token");
+      const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
+      if (foundIndex === -1)
+        throw new Error("Material no encontrado en el servidor");
+
+      const resp = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: newStatus }),
+        }
+      );
+
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.message || "Error al actualizar estado");
+      }
+
+      const payload = await resp.json();
+
+      // Update local state
+      setModalMaterial((m: any) => ({
+        ...m,
+        status: payload.status,
+      }));
+      setCurrentStatus(payload.status);
+    } catch (err: any) {
+      alert("Error: " + (err && (err.message || err)));
+    }
+  }
+
+  // Auto-run context extraction when modal opens (but only for upload flows)
+  useEffect(() => {
+    // Only auto-run extraction for fresh uploads. If modal is in 'view' mode
+    // or the analysis already has a finalScore, do NOT auto-extract.
+    if (
+      modalOpen &&
+      modalOpenMode === "upload" &&
+      modalMaterial &&
+      modalContent &&
+      !modalContent.context &&
+      !modalContent.contextApproved &&
+      !contextLoading &&
+      !(
+        modalContent.parsed &&
+        typeof modalContent.parsed.finalScore === "number"
+      )
+    ) {
+      // run extraction automatically so teacher sees detected context and can approve
+      runContextExtractForModal();
+    }
+  }, [modalOpen, modalOpenMode, modalMaterial, modalContent, contextLoading]);
+
   const handleUpload = async () => {
     if (!selectedCourse || !evaluationFile || !rubricFile) {
       setUploadError("Por favor selecciona curso, evaluación y rúbrica.");
@@ -305,40 +900,68 @@ export default function TeacherPanel() {
         xhr.send(formData);
       });
 
-      // Poll for AI result for up to 120s
-      const startTime = Date.now();
-      const POLL_INTERVAL = 2000;
-      const MAX_WAIT = 120000;
-      let uploadedMaterial: any = null;
+      // Immediately open the modal with the most recent material so the teacher
+      // can extract/approve context without waiting for the final analysis.
+      const finalMats = await loadMaterials(selectedCourse._id);
+      const recent = (finalMats || [])
+        .filter((m: any) => m.unit === unit)
+        .sort(
+          (a: any, b: any) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )[0];
 
-      while (Date.now() - startTime < MAX_WAIT) {
-        await new Promise((r) => setTimeout(r, POLL_INTERVAL));
-        const freshMats = await loadMaterials(selectedCourse._id);
-        // Find the most recent material for this unit
-        const candidate = freshMats
-          .filter((m: any) => m.unit === unit)
-          .sort(
-            (a: any, b: any) =>
-              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          )[0];
-        if (candidate && candidate.aiResult && candidate.aiResult.ok) {
-          uploadedMaterial = candidate;
-          break;
-        }
-      }
-
-      // Clear form after successful upload and analysis
+      // Clear form and stop spinner
       resetUploadForm();
       setUploading(false);
 
-      if (uploadedMaterial && uploadedMaterial.aiResult) {
-        alert("✅ Material subido y analizado exitosamente");
-        // Auto-open modal
-        setModalContent(uploadedMaterial.aiResult);
+      if (recent) {
+        // Open modal right away in 'upload' mode so teacher can extract/approve context
+        setModalOpenMode("upload");
+        setModalContent(recent.aiResult || {});
+        setModalMaterial(recent);
         setModalOpen(true);
-      } else {
+        // Inform teacher that analysis may still be running
         alert(
-          "Material subido, pero el análisis aún no está listo. Revisa el historial en unos momentos."
+          "Material subido. El análisis final puede tardar; extrae y aprueba el contexto mientras tanto."
+        );
+
+        // Start background polling to update modal once analysis completes
+        (async () => {
+          const startTime = Date.now();
+          const POLL_INTERVAL = 2000;
+          const MAX_WAIT = 120000;
+          let uploadedMaterial: any = null;
+
+          while (Date.now() - startTime < MAX_WAIT) {
+            await new Promise((r) => setTimeout(r, POLL_INTERVAL));
+            const freshMats = await loadMaterials(selectedCourse._id);
+            // Find the most recent material for this unit
+            const candidate = freshMats
+              .filter((m: any) => m.unit === unit)
+              .sort(
+                (a: any, b: any) =>
+                  new Date(b.createdAt).getTime() -
+                  new Date(a.createdAt).getTime()
+              )[0];
+            if (candidate && candidate.aiResult && candidate.aiResult.ok) {
+              uploadedMaterial = candidate;
+              break;
+            }
+          }
+
+          if (uploadedMaterial && uploadedMaterial.aiResult) {
+            // Update modal with completed analysis and switch modal into 'view'
+            // mode so we don't re-run context extraction automatically.
+            setModalContent(uploadedMaterial.aiResult);
+            setModalMaterial(uploadedMaterial);
+            setModalOpenMode("view");
+            alert("✅ Análisis final completado");
+          }
+        })();
+      } else {
+        // Fallback: no recent material found
+        alert(
+          "Material subido, pero no se pudo localizar el material en el servidor. Revisa el historial en unos momentos."
         );
       }
     } catch (err: any) {
@@ -348,7 +971,370 @@ export default function TeacherPanel() {
   };
 
   const [materials, setMaterials] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<"upload" | "history">("upload");
+  const [activeTab, setActiveTab] = useState<"upload" | "history" | "students">(
+    "upload"
+  );
+
+  // Student management state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [addingStudent, setAddingStudent] = useState(false);
+
+  // Section management state
+  const [selectedSection, setSelectedSection] = useState<string | null>(null);
+  const [newSectionCode, setNewSectionCode] = useState("");
+  const [addingSection, setAddingSection] = useState(false);
+  const [sectionsModalOpen, setSectionsModalOpen] = useState(false);
+  // Section modal search (only students already in this course)
+  const [sectionSearchQuery, setSectionSearchQuery] = useState("");
+  const [sectionSearchResults, setSectionSearchResults] = useState<any[]>([]);
+  const [sectionSearching, setSectionSearching] = useState(false);
+
+  // Selected students for publishing evaluation
+  const [selectedStudentsForPublish, setSelectedStudentsForPublish] = useState<
+    string[]
+  >([]);
+
+  // Initialize student selection when modal opens
+  useEffect(() => {
+    if (modalMaterial) {
+      // If evaluation already has published students, pre-select them
+      if (
+        modalMaterial.publishedToStudents &&
+        Array.isArray(modalMaterial.publishedToStudents)
+      ) {
+        const studentIds = modalMaterial.publishedToStudents.map((s: any) =>
+          typeof s === "string" ? s : s._id
+        );
+        setSelectedStudentsForPublish(studentIds);
+      } else {
+        // Default: select all enrolled students
+        if (selectedCourse?.students) {
+          setSelectedStudentsForPublish(
+            selectedCourse.students.map((s: any) => s._id)
+          );
+        }
+      }
+    } else {
+      // Clear selection when modal closes
+      setSelectedStudentsForPublish([]);
+    }
+  }, [modalMaterial, selectedCourse]);
+
+  // Search for students
+  const searchStudents = async (query: string) => {
+    if (!query || query.trim().length < 2) {
+      setSearchResults([]);
+      return;
+    }
+
+    setSearching(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/users/search?q=${encodeURIComponent(query)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.ok) {
+        const students = await res.json();
+        setSearchResults(students);
+      } else {
+        setSearchResults([]);
+      }
+    } catch (err) {
+      console.error("Error searching students:", err);
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  // Add student to current course
+  const addStudentToCourse = async (studentId: string) => {
+    if (!selectedCourse) return;
+
+    setAddingStudent(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/students`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ studentId }),
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        // Update local course with new student list
+        setSelectedCourse({
+          ...selectedCourse,
+          students: data.students,
+        });
+        // Update courses list
+        setCourses((prev) =>
+          prev.map((c) =>
+            c._id === selectedCourse._id ? { ...c, students: data.students } : c
+          )
+        );
+        alert("Estudiante agregado exitosamente");
+        setSearchQuery("");
+        setSearchResults([]);
+      } else {
+        alert(data.message || "Error al agregar estudiante");
+      }
+    } catch (err) {
+      console.error("Error adding student:", err);
+      alert("Error al agregar estudiante");
+    } finally {
+      setAddingStudent(false);
+    }
+  };
+
+  // Remove student from current course
+  const removeStudentFromCourse = async (studentId: string) => {
+    if (!selectedCourse) return;
+
+    if (
+      !confirm("¿Estás seguro de que deseas remover este estudiante del curso?")
+    ) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/students/${studentId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        // Update local course with new student list
+        setSelectedCourse({
+          ...selectedCourse,
+          students: data.students,
+        });
+        // Update courses list
+        setCourses((prev) =>
+          prev.map((c) =>
+            c._id === selectedCourse._id ? { ...c, students: data.students } : c
+          )
+        );
+        alert("Estudiante removido exitosamente");
+      } else {
+        alert(data.message || "Error al remover estudiante");
+      }
+    } catch (err) {
+      console.error("Error removing student:", err);
+      alert("Error al remover estudiante");
+    }
+  };
+
+  // ===== SECCIÓN MANAGEMENT FUNCTIONS =====
+
+  // Add new section to course
+  const addSection = async () => {
+    if (!selectedCourse || !newSectionCode.trim()) return;
+
+    // Validate format: 001-D or 001-V
+    if (!/^\d{3}-[DV]$/.test(newSectionCode)) {
+      alert("Formato inválido. Usa el formato: 001-D o 001-V");
+      return;
+    }
+
+    setAddingSection(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ sectionCode: newSectionCode }),
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        setNewSectionCode("");
+        alert("Sección agregada exitosamente");
+      } else {
+        alert(data.message || "Error al agregar sección");
+      }
+    } catch (err) {
+      console.error("Error adding section:", err);
+      alert("Error al agregar sección");
+    } finally {
+      setAddingSection(false);
+    }
+  };
+
+  // Remove section from course
+  const removeSection = async (sectionCode: string) => {
+    if (!selectedCourse) return;
+
+    if (
+      !confirm(
+        `¿Estás seguro de que deseas eliminar la sección ${sectionCode}? Todos los estudiantes serán desincritos de esta sección.`
+      )
+    ) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${sectionCode}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        if (selectedSection === sectionCode) {
+          setSelectedSection(null);
+        }
+        alert("Sección eliminada exitosamente");
+      } else {
+        alert(data.message || "Error al eliminar sección");
+      }
+    } catch (err) {
+      console.error("Error removing section:", err);
+      alert("Error al eliminar sección");
+    }
+  };
+
+  // Add student to section
+  const addStudentToSection = async (
+    studentId: string,
+    sectionCode: string
+  ) => {
+    if (!selectedCourse) return;
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${sectionCode}/students`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ studentId }),
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        alert("Estudiante agregado a la sección exitosamente");
+      } else {
+        alert(data.message || "Error al agregar estudiante a la sección");
+      }
+    } catch (err) {
+      console.error("Error adding student to section:", err);
+      alert("Error al agregar estudiante a la sección");
+    }
+  };
+
+  // Remove student from section
+  const removeStudentFromSection = async (
+    studentId: string,
+    sectionCode: string
+  ) => {
+    if (!selectedCourse) return;
+
+    if (
+      !confirm(
+        "¿Estás seguro de que deseas remover este estudiante de la sección?"
+      )
+    ) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${sectionCode}/students/${studentId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        alert("Estudiante removido de la sección exitosamente");
+      } else {
+        alert(data.message || "Error al remover estudiante de la sección");
+      }
+    } catch (err) {
+      console.error("Error removing student from section:", err);
+      alert("Error al remover estudiante de la sección");
+    }
+  };
+
+  // ===== END SECCIÓN MANAGEMENT =====
+
+  // Search only within current course students for the sections modal
+  const searchStudentsInCourse = (query: string) => {
+    setSectionSearchQuery(query);
+    if (!selectedCourse) {
+      setSectionSearchResults([]);
+      return;
+    }
+    const q = String(query || "")
+      .trim()
+      .toLowerCase();
+    if (q.length < 2) {
+      setSectionSearchResults([]);
+      return;
+    }
+    setSectionSearching(true);
+    try {
+      const list = (selectedCourse.students || []).filter((s: any) => {
+        const nombre = `${s.nombre || ""} ${s.apellido || ""}`.toLowerCase();
+        const correo = String(s.correo || "").toLowerCase();
+        const rut = String(s.rut || "").toLowerCase();
+        return (
+          nombre.includes(q) || correo.includes(q) || (rut && rut.includes(q))
+        );
+      });
+      setSectionSearchResults(list);
+    } finally {
+      setSectionSearching(false);
+    }
+  };
 
   return (
     <div className="teacher-page">
@@ -372,7 +1358,15 @@ export default function TeacherPanel() {
             {menuOpen && (
               <div className="menu-dropdown">
                 <div className="menu-item">Mostrar lista de estudiantes</div>
-                <div className="menu-item">Secciones</div>
+                <div
+                  className="menu-item"
+                  onClick={() => {
+                    setSectionsModalOpen(true);
+                    setMenuOpen(false);
+                  }}
+                >
+                  Gestionar Secciones
+                </div>
                 <div className="menu-item" onClick={handleLogout}>
                   Cerrar sesión
                 </div>
@@ -386,6 +1380,10 @@ export default function TeacherPanel() {
         <Sidebar
           items={courses}
           activeId={selectedCourse?._id}
+          onOpenSections={(sectionCode?: string) => {
+            setSectionsModalOpen(true);
+            if (sectionCode) setSelectedSection(sectionCode);
+          }}
           onSelect={async (it: any) => {
             setSelectedCourse(it);
             await loadMaterials(it._id);
@@ -437,6 +1435,12 @@ export default function TeacherPanel() {
                   onClick={() => setActiveTab("history")}
                 >
                   Historial ({materials.length})
+                </button>
+                <button
+                  className={`tab ${activeTab === "students" ? "active" : ""}`}
+                  onClick={() => setActiveTab("students")}
+                >
+                  Gestionar Estudiantes ({selectedCourse.students?.length || 0})
                 </button>
               </div>
 
@@ -600,7 +1604,12 @@ export default function TeacherPanel() {
                                           <button
                                             className="btn-link"
                                             onClick={() => {
+                                              setModalOpenMode("view");
                                               setModalContent(m.aiResult);
+                                              setModalMaterial(m);
+                                              setCurrentStatus(
+                                                m.status || "pending_review"
+                                              );
                                               setModalOpen(true);
                                             }}
                                           >
@@ -650,6 +1659,203 @@ export default function TeacherPanel() {
                   )}
                 </div>
               )}
+
+              {/* Tab content: Students Management */}
+              {activeTab === "students" && (
+                <div className="tab-content">
+                  <div className="students-section">
+                    <h3 style={{ marginBottom: 20 }}>Gestionar Estudiantes</h3>
+
+                    {/* Search students */}
+                    <div
+                      className="student-search-section"
+                      style={{ marginBottom: 30 }}
+                    >
+                      <h4>Buscar y Agregar Estudiantes</h4>
+                      <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+                        <input
+                          type="text"
+                          placeholder="Buscar por correo, RUT o nombre..."
+                          value={searchQuery}
+                          onChange={(e) => {
+                            setSearchQuery(e.target.value);
+                            searchStudents(e.target.value);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: "10px 12px",
+                            border: "1px solid var(--border)",
+                            borderRadius: "6px",
+                            fontSize: "14px",
+                          }}
+                        />
+                      </div>
+
+                      {/* Search results */}
+                      {searching && (
+                        <div style={{ padding: "20px", textAlign: "center" }}>
+                          <p style={{ color: "var(--text-light)" }}>
+                            Buscando...
+                          </p>
+                        </div>
+                      )}
+                      {!searching && searchResults.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            border: "1px solid var(--border)",
+                            borderRadius: "6px",
+                            maxHeight: "300px",
+                            overflowY: "auto",
+                          }}
+                        >
+                          {searchResults.map((student) => {
+                            const alreadyEnrolled = (
+                              selectedCourse.students || []
+                            ).some(
+                              (s: any) =>
+                                String(s._id || s) === String(student._id)
+                            );
+                            return (
+                              <div
+                                key={student._id}
+                                style={{
+                                  padding: "12px",
+                                  borderBottom: "1px solid var(--border)",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                }}
+                              >
+                                <div>
+                                  <div style={{ fontWeight: 600 }}>
+                                    {student.nombre} {student.apellido}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: 13,
+                                      color: "var(--text-light)",
+                                      marginTop: 2,
+                                    }}
+                                  >
+                                    {student.correo} | RUT: {student.rut}
+                                  </div>
+                                </div>
+                                <button
+                                  className="primary"
+                                  onClick={() =>
+                                    addStudentToCourse(student._id)
+                                  }
+                                  disabled={addingStudent || alreadyEnrolled}
+                                  style={{
+                                    padding: "6px 12px",
+                                    fontSize: "13px",
+                                  }}
+                                >
+                                  {alreadyEnrolled ? "Ya inscrito" : "Agregar"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {!searching &&
+                        searchQuery.length >= 2 &&
+                        searchResults.length === 0 && (
+                          <div
+                            style={{
+                              padding: "20px",
+                              textAlign: "center",
+                              color: "var(--text-light)",
+                            }}
+                          >
+                            <p>
+                              No se encontraron estudiantes con esa búsqueda.
+                            </p>
+                          </div>
+                        )}
+                    </div>
+
+                    {/* Current students list */}
+                    <div className="current-students-section">
+                      <h4>
+                        Estudiantes Inscritos (
+                        {selectedCourse.students?.length || 0})
+                      </h4>
+                      {selectedCourse.students &&
+                      selectedCourse.students.length > 0 ? (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            border: "1px solid var(--border)",
+                            borderRadius: "6px",
+                          }}
+                        >
+                          {selectedCourse.students.map(
+                            (student: any, idx: number) => (
+                              <div
+                                key={student._id || idx}
+                                style={{
+                                  padding: "12px",
+                                  borderBottom:
+                                    idx < selectedCourse.students.length - 1
+                                      ? "1px solid var(--border)"
+                                      : "none",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                }}
+                              >
+                                <div>
+                                  <div style={{ fontWeight: 600 }}>
+                                    {student.nombre} {student.apellido}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: 13,
+                                      color: "var(--text-light)",
+                                      marginTop: 2,
+                                    }}
+                                  >
+                                    {student.correo}{" "}
+                                    {student.rut && `| RUT: ${student.rut}`}
+                                  </div>
+                                </div>
+                                <button
+                                  className="ghost"
+                                  onClick={() =>
+                                    removeStudentFromCourse(student._id)
+                                  }
+                                  style={{
+                                    padding: "6px 12px",
+                                    fontSize: "13px",
+                                    color: "var(--error-color, #ef4444)",
+                                  }}
+                                >
+                                  Remover
+                                </button>
+                              </div>
+                            )
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            padding: "40px 0",
+                            textAlign: "center",
+                            color: "var(--text-light)",
+                          }}
+                        >
+                          <p>No hay estudiantes inscritos en este curso aún.</p>
+                          <p style={{ fontSize: 14, marginTop: 8 }}>
+                            Usa el buscador arriba para agregar estudiantes.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
@@ -661,10 +1867,7 @@ export default function TeacherPanel() {
                       style={{ backgroundImage: `url(${coeviaWhite})` }}
                     />
                     <h2>Bienvenido a COEVIA</h2>
-                    <p
-                      className="muted"
-                      style={{ maxWidth: 760, color: "#000000ff" }}
-                    >
+                    <p style={{ maxWidth: 760 }}>
                       En este apartado puedes subir evaluaciones y sus rúbricas
                       para que sean procesadas por la plataforma. Antes de
                       subir, asegurate de tener tus archivos en formato PDF o
@@ -693,12 +1896,21 @@ export default function TeacherPanel() {
       {modalOpen && (
         <div
           className="modal-overlay fade-in"
-          onClick={() => setModalOpen(false)}
+          onClick={() => {
+            setModalOpen(false);
+            setModalOpenMode(null);
+          }}
         >
           <div className="modal scale-in" onClick={(e) => e.stopPropagation()}>
             <button
               className="modal-close-btn"
-              onClick={() => setModalOpen(false)}
+              onClick={async () => {
+                // Reload course BEFORE closing to get fresh data
+                await reloadCourse();
+                setModalOpen(false);
+                setModalOpenMode(null);
+                setModalMaterial(null);
+              }}
               aria-label="Cerrar"
             >
               ×
@@ -727,24 +1939,510 @@ export default function TeacherPanel() {
                         ? "Ocultar desglose"
                         : "Mostrar desglose"}
                     </button>
+                    {/* Debug toggle removed */}
+                    {/* Botón Mostrar/Ocultar contexto removido (solo resultados) */}
+                    {/* Context management buttons */}
+                    {!(
+                      modalMaterial &&
+                      modalMaterial.aiResult &&
+                      modalMaterial.aiResult.parsed &&
+                      typeof modalMaterial.aiResult.parsed.finalScore ===
+                        "number"
+                    ) && (
+                      <button
+                        className="btn-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          runContextExtractForModal();
+                        }}
+                      >
+                        {contextLoading ? "Extrayendo..." : "Extraer contexto"}
+                      </button>
+                    )}
                     <button
                       className="btn-link"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setShowDebug((s) => !s);
+                        // Try to load edited JSON from whichever context is available:
+                        // 1) modalContent.context.parsed (recent extraction)
+                        // 2) modalContent.contextApproved.context (approved by teacher)
+                        // 3) modalMaterial.aiResult.contextApproved.context (fallback)
+                        try {
+                          let candidate: any = null;
+                          if (
+                            modalContent &&
+                            modalContent.context &&
+                            modalContent.context.parsed
+                          ) {
+                            candidate = modalContent.context.parsed;
+                          } else if (
+                            modalContent &&
+                            modalContent.contextApproved &&
+                            modalContent.contextApproved.context
+                          ) {
+                            candidate = modalContent.contextApproved.context;
+                          } else if (
+                            modalMaterial &&
+                            modalMaterial.aiResult &&
+                            modalMaterial.aiResult.contextApproved &&
+                            modalMaterial.aiResult.contextApproved.context
+                          ) {
+                            candidate =
+                              modalMaterial.aiResult.contextApproved.context;
+                          }
+                          if (candidate) {
+                            setEditedContextJson(
+                              JSON.stringify(candidate, null, 2)
+                            );
+                          } else {
+                            // nothing available to edit
+                            setEditedContextJson("");
+                          }
+                        } catch (err) {
+                          setEditedContextJson("");
+                        }
                       }}
                     >
-                      {showDebug ? "Ocultar debug" : "Mostrar debug"}
+                      Editar contexto
                     </button>
+                    <button
+                      className="btn-link"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openOverrideEditor();
+                      }}
+                    >
+                      Editar nota/feedback
+                    </button>
+                    {/* Rubric management within analysis modal */}
+                    {!modalMaterial?.aiResult?.rubricApproved && (
+                      <>
+                        <button
+                          className="btn-link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            runRubricParseForModal();
+                          }}
+                        >
+                          {rubricParsing ? "Parseando..." : "Parsear rúbrica"}
+                        </button>
+                        <button
+                          className="btn-link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            approveRubricForModal();
+                          }}
+                          disabled={approvingRubric}
+                        >
+                          {approvingRubric ? "Aprobando..." : "Aprobar rúbrica"}
+                        </button>
+                      </>
+                    )}
                   </div>
+
+                  {/* Context preview / edit area */}
+                  {modalContent &&
+                    (modalContent.context || modalContent.contextApproved) && (
+                      <div className="modal-section" style={{ marginTop: 12 }}>
+                        <strong>Contexto extraído</strong>
+                        <div style={{ marginTop: 8 }}>
+                          <div
+                            style={{ fontSize: 13, color: "var(--text-light)" }}
+                          >
+                            Confianza:{" "}
+                            <strong>
+                              {(modalContent.context &&
+                                modalContent.context.parsed &&
+                                (modalContent.context.parsed.confidence ??
+                                  modalContent.context.parsed?.extractedContent
+                                    ?.confidence)) ??
+                                (modalContent.context &&
+                                  modalContent.context.confidence) ??
+                                "-"}
+                            </strong>
+                          </div>
+
+                          {/* If extractor returns extractedContent, render it */}
+                          {modalContent.context &&
+                            modalContent.context.parsed &&
+                            modalContent.context.parsed.extractedContent && (
+                              <div style={{ marginTop: 8 }}>
+                                <div style={{ fontSize: 13, fontWeight: 600 }}>
+                                  Resumen de contenido
+                                </div>
+                                <div style={{ marginTop: 6, fontSize: 13 }}>
+                                  {
+                                    modalContent.context.parsed.extractedContent
+                                      .summary
+                                  }
+                                </div>
+
+                                {Array.isArray(
+                                  modalContent.context.parsed.extractedContent
+                                    .mainClaims
+                                ) && (
+                                  <div style={{ marginTop: 8 }}>
+                                    <div
+                                      style={{ fontSize: 13, fontWeight: 600 }}
+                                    >
+                                      Afirmaciones principales
+                                    </div>
+                                    <ul>
+                                      {modalContent.context.parsed.extractedContent.mainClaims.map(
+                                        (c: any, i: number) => (
+                                          <li key={i} style={{ fontSize: 13 }}>
+                                            {c}
+                                          </li>
+                                        )
+                                      )}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {Array.isArray(
+                                  modalContent.context.parsed.extractedContent
+                                    .keyData
+                                ) && (
+                                  <div style={{ marginTop: 8 }}>
+                                    <div
+                                      style={{ fontSize: 13, fontWeight: 600 }}
+                                    >
+                                      Datos clave
+                                    </div>
+                                    <ul>
+                                      {modalContent.context.parsed.extractedContent.keyData.map(
+                                        (d: any, i: number) => (
+                                          <li key={i} style={{ fontSize: 13 }}>
+                                            {d}
+                                          </li>
+                                        )
+                                      )}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {Array.isArray(
+                                  modalContent.context.parsed.extractedContent
+                                    .notableQuotes
+                                ) && (
+                                  <div style={{ marginTop: 8 }}>
+                                    <div
+                                      style={{ fontSize: 13, fontWeight: 600 }}
+                                    >
+                                      Citas relevantes
+                                    </div>
+                                    <ul>
+                                      {modalContent.context.parsed.extractedContent.notableQuotes.map(
+                                        (q: any, i: number) => (
+                                          <li key={i} style={{ fontSize: 13 }}>
+                                            <em>{q}</em>
+                                          </li>
+                                        )
+                                      )}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {modalContent.context.parsed.extractedContent
+                                  .structure && (
+                                  <div style={{ marginTop: 8, fontSize: 13 }}>
+                                    <div
+                                      style={{ fontSize: 13, fontWeight: 600 }}
+                                    >
+                                      Estructura del documento
+                                    </div>
+                                    <div style={{ marginTop: 6 }}>
+                                      {
+                                        modalContent.context.parsed
+                                          .extractedContent.structure
+                                      }
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                          {/* Backward-compatible: if old detectedCriteria exists, show it */}
+                          {modalContent.context &&
+                            modalContent.context.parsed &&
+                            modalContent.context.parsed.detectedCriteria && (
+                              <div style={{ marginTop: 8 }}>
+                                <div style={{ fontSize: 13, fontWeight: 600 }}>
+                                  Criterios detectados (antiguo)
+                                </div>
+                                <ul>
+                                  {modalContent.context.parsed.detectedCriteria.map(
+                                    (c: any, i: number) => (
+                                      <li key={i} style={{ fontSize: 13 }}>
+                                        {c.fullName || c.code}
+                                      </li>
+                                    )
+                                  )}
+                                </ul>
+                              </div>
+                            )}
+
+                          <div style={{ marginTop: 8 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600 }}>
+                              Editor de contexto (JSON)
+                            </div>
+                            <textarea
+                              value={editedContextJson}
+                              onChange={(e) =>
+                                setEditedContextJson(e.target.value)
+                              }
+                              placeholder="Edite el JSON del contexto detectado aquí..."
+                              style={{
+                                width: "100%",
+                                minHeight: 120,
+                                marginTop: 6,
+                              }}
+                            />
+                          </div>
+
+                          <div
+                            style={{ display: "flex", gap: 8, marginTop: 8 }}
+                          >
+                            <button
+                              className="primary"
+                              onClick={() => approveContextForModal(false)}
+                              disabled={approving}
+                            >
+                              {approving
+                                ? "Aprobando..."
+                                : "Aprobar (usar extraído)"}
+                            </button>
+                            <button
+                              className="primary"
+                              onClick={() => approveContextForModal(true)}
+                              disabled={approving || !editedContextJson}
+                            >
+                              {approving
+                                ? "Aprobando..."
+                                : "Aprobar (usar editado)"}
+                            </button>
+                            <button
+                              className="secondary"
+                              onClick={() => startFinalEvaluationForModal()}
+                              disabled={
+                                startingEval ||
+                                !(
+                                  modalContent &&
+                                  (modalContent.contextApproved ||
+                                    modalContent.context)
+                                )
+                              }
+                            >
+                              {startingEval
+                                ? "Iniciando..."
+                                : "Iniciar evaluación final"}
+                            </button>
+                          </div>
+                          {/* Visualización del contexto removida (solo resultados) */}
+                        </div>
+                      </div>
+                    )}
+
+                  {/* Override editor modal */}
+                  {editingOverride && (
+                    <div className="modal-section" style={{ marginTop: 16 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 12,
+                        }}
+                      >
+                        <h3>Editar nota y feedback</h3>
+                        <button
+                          className="btn-link"
+                          onClick={() => setEditingOverride(false)}
+                          style={{ fontSize: 20, padding: 0 }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 12,
+                        }}
+                      >
+                        <div>
+                          <label
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              display: "block",
+                              marginBottom: 4,
+                            }}
+                          >
+                            Nota final (1.0 - 7.0)
+                          </label>
+                          <input
+                            type="number"
+                            min="1.0"
+                            max="7.0"
+                            step="0.1"
+                            value={overrideFinalScore}
+                            onChange={(e) =>
+                              setOverrideFinalScore(e.target.value)
+                            }
+                            style={{ width: "100%", padding: 8, fontSize: 14 }}
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              display: "block",
+                              marginBottom: 4,
+                            }}
+                          >
+                            Resumen
+                          </label>
+                          <textarea
+                            value={overrideSummary}
+                            onChange={(e) => setOverrideSummary(e.target.value)}
+                            rows={3}
+                            style={{ width: "100%", padding: 8, fontSize: 14 }}
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              display: "block",
+                              marginBottom: 4,
+                            }}
+                          >
+                            Fortalezas (una por línea)
+                          </label>
+                          <textarea
+                            value={overrideStrengths}
+                            onChange={(e) =>
+                              setOverrideStrengths(e.target.value)
+                            }
+                            rows={3}
+                            placeholder="Fortaleza 1&#10;Fortaleza 2&#10;Fortaleza 3"
+                            style={{ width: "100%", padding: 8, fontSize: 14 }}
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              display: "block",
+                              marginBottom: 4,
+                            }}
+                          >
+                            Debilidades (una por línea)
+                          </label>
+                          <textarea
+                            value={overrideWeaknesses}
+                            onChange={(e) =>
+                              setOverrideWeaknesses(e.target.value)
+                            }
+                            rows={3}
+                            placeholder="Debilidad 1&#10;Debilidad 2&#10;Debilidad 3"
+                            style={{ width: "100%", padding: 8, fontSize: 14 }}
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              display: "block",
+                              marginBottom: 4,
+                            }}
+                          >
+                            Sugerencias de mejora (una por línea)
+                          </label>
+                          <textarea
+                            value={overrideSuggestions}
+                            onChange={(e) =>
+                              setOverrideSuggestions(e.target.value)
+                            }
+                            rows={3}
+                            placeholder="Sugerencia 1&#10;Sugerencia 2&#10;Sugerencia 3"
+                            style={{ width: "100%", padding: 8, fontSize: 14 }}
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              display: "block",
+                              marginBottom: 4,
+                            }}
+                          >
+                            Comentario general
+                          </label>
+                          <textarea
+                            value={overrideFeedback}
+                            onChange={(e) =>
+                              setOverrideFeedback(e.target.value)
+                            }
+                            rows={4}
+                            style={{ width: "100%", padding: 8, fontSize: 14 }}
+                          />
+                        </div>
+
+                        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                          <button
+                            className="btn-primary"
+                            onClick={saveTeacherOverride}
+                            disabled={savingOverride}
+                            style={{ flex: 1, padding: 10 }}
+                          >
+                            {savingOverride
+                              ? "Guardando..."
+                              : "Guardar cambios"}
+                          </button>
+                          <button
+                            className="btn-secondary"
+                            onClick={() => setEditingOverride(false)}
+                            style={{ flex: 1, padding: 10 }}
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Two-column layout: main content + grade sidebar */}
                   <div className="modal-body">
                     {/* Main content column */}
                     <div className="modal-main">
-                      {modalContent.parsed?.summary && (
+                      {(modalMaterial?.teacherOverride?.summary ||
+                        modalContent.parsed?.summary) && (
                         <div className="modal-section">
                           <strong>Resumen</strong>
+                          {modalMaterial?.teacherOverride?.summary && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--accent)",
+                                marginBottom: 4,
+                              }}
+                            >
+                              ✏️ Editado por docente
+                            </div>
+                          )}
                           <div
                             style={{
                               whiteSpace: "pre-wrap",
@@ -752,52 +2450,128 @@ export default function TeacherPanel() {
                               fontSize: 14,
                             }}
                           >
-                            {modalContent.parsed.summary}
+                            {modalMaterial?.teacherOverride?.summary ||
+                              modalContent.parsed.summary}
                           </div>
                         </div>
                       )}
 
-                      {Array.isArray(modalContent.parsed?.strengths) &&
-                        modalContent.parsed.strengths.length > 0 && (
-                          <div className="modal-section">
-                            <strong>Fortalezas</strong>
-                            <ul>
-                              {modalContent.parsed.strengths.map(
-                                (s: any, i: number) => (
-                                  <li key={i}>{s}</li>
-                                )
-                              )}
-                            </ul>
-                          </div>
-                        )}
+                      {((modalMaterial?.teacherOverride?.strengths &&
+                        modalMaterial.teacherOverride.strengths.length > 0) ||
+                        (Array.isArray(modalContent.parsed?.strengths) &&
+                          modalContent.parsed.strengths.length > 0)) && (
+                        <div className="modal-section">
+                          <strong>Fortalezas</strong>
+                          {modalMaterial?.teacherOverride?.strengths && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--accent)",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Editado por docente
+                            </div>
+                          )}
+                          <ul>
+                            {(
+                              modalMaterial?.teacherOverride?.strengths ||
+                              modalContent.parsed?.strengths ||
+                              []
+                            ).map((s: any, i: number) => (
+                              <li key={i}>{s}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
 
-                      {Array.isArray(modalContent.parsed?.weaknesses) &&
-                        modalContent.parsed.weaknesses.length > 0 && (
-                          <div className="modal-section">
-                            <strong>Debilidades</strong>
-                            <ul>
-                              {modalContent.parsed.weaknesses.map(
-                                (s: any, i: number) => (
-                                  <li key={i}>{s}</li>
-                                )
-                              )}
-                            </ul>
-                          </div>
-                        )}
+                      {((modalMaterial?.teacherOverride?.weaknesses &&
+                        modalMaterial.teacherOverride.weaknesses.length > 0) ||
+                        (Array.isArray(modalContent.parsed?.weaknesses) &&
+                          modalContent.parsed.weaknesses.length > 0)) && (
+                        <div className="modal-section">
+                          <strong>Debilidades</strong>
+                          {modalMaterial?.teacherOverride?.weaknesses && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--accent)",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Editado por docente
+                            </div>
+                          )}
+                          <ul>
+                            {(
+                              modalMaterial?.teacherOverride?.weaknesses ||
+                              modalContent.parsed?.weaknesses ||
+                              []
+                            ).map((s: any, i: number) => (
+                              <li key={i}>{s}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
 
-                      {Array.isArray(modalContent.parsed?.suggestions) &&
-                        modalContent.parsed.suggestions.length > 0 && (
-                          <div className="modal-section">
-                            <strong>Sugerencias</strong>
-                            <ul>
-                              {modalContent.parsed.suggestions.map(
-                                (s: any, i: number) => (
-                                  <li key={i}>{s}</li>
-                                )
-                              )}
-                            </ul>
+                      {((modalMaterial?.teacherOverride?.suggestions &&
+                        modalMaterial.teacherOverride.suggestions.length > 0) ||
+                        (Array.isArray(modalContent.parsed?.suggestions) &&
+                          modalContent.parsed.suggestions.length > 0)) && (
+                        <div className="modal-section">
+                          <strong>Sugerencias</strong>
+                          {modalMaterial?.teacherOverride?.suggestions && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--accent)",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Editado por docente
+                            </div>
+                          )}
+                          <ul>
+                            {(
+                              modalMaterial?.teacherOverride?.suggestions ||
+                              modalContent.parsed?.suggestions ||
+                              []
+                            ).map((s: any, i: number) => (
+                              <li key={i}>{s}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {(modalMaterial?.teacherOverride?.feedback ||
+                        modalContent.parsed?.feedback) && (
+                        <div className="modal-section">
+                          <strong>Comentario general</strong>
+                          {modalMaterial?.teacherOverride?.feedback && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--accent)",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Editado por docente
+                            </div>
+                          )}
+                          <div
+                            style={{
+                              whiteSpace: "pre-wrap",
+                              lineHeight: 1.6,
+                              fontSize: 14,
+                            }}
+                          >
+                            {modalMaterial?.teacherOverride?.feedback ||
+                              modalContent.parsed?.feedback}
                           </div>
-                        )}
+                        </div>
+                      )}
+
+                      {/* Sección de contexto usado removida (solo resultados visibles) */}
 
                       {/* Rubric items breakdown */}
                       {Array.isArray(modalContent.parsed?.items) &&
@@ -916,72 +2690,7 @@ export default function TeacherPanel() {
                           </div>
                         )}
 
-                      {/* Debug / raw output section */}
-                      {showDebug && (
-                        <div
-                          className="modal-section"
-                          style={{ marginTop: 12 }}
-                        >
-                          <strong>Debug / Raw</strong>
-                          <div
-                            style={{
-                              marginTop: 8,
-                              fontSize: 13,
-                              color: "var(--text-light)",
-                            }}
-                          >
-                            <div style={{ marginBottom: 8 }}>
-                              <strong>Prompt usado:</strong>
-                              <div
-                                style={{ whiteSpace: "pre-wrap", marginTop: 6 }}
-                              >
-                                {modalContent.promptUsed || "(no disponible)"}
-                              </div>
-                            </div>
-
-                            {modalContent.body &&
-                              modalContent.body._extractor && (
-                                <div style={{ marginBottom: 8 }}>
-                                  <strong>Extractor output:</strong>
-                                  <pre
-                                    style={{
-                                      whiteSpace: "pre-wrap",
-                                      background: "#fafafa",
-                                      padding: 8,
-                                      borderRadius: 4,
-                                    }}
-                                  >
-                                    {String(modalContent.body._extractor)}
-                                  </pre>
-                                </div>
-                              )}
-
-                            <div>
-                              <strong>Raw body:</strong>
-                              <pre
-                                style={{
-                                  whiteSpace: "pre-wrap",
-                                  background: "#fafafa",
-                                  padding: 8,
-                                  borderRadius: 4,
-                                }}
-                              >
-                                {(() => {
-                                  try {
-                                    return JSON.stringify(
-                                      modalContent.body,
-                                      null,
-                                      2
-                                    );
-                                  } catch (e) {
-                                    return String(modalContent.body);
-                                  }
-                                })()}
-                              </pre>
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                      {/* Debug panel removed as per request */}
 
                       {!modalContent.parsed && modalContent.body && (
                         <div
@@ -1093,6 +2802,212 @@ export default function TeacherPanel() {
                         </div>
                       )}
 
+                      {/* Status controls and publish button */}
+                      <div className="grade-card" style={{ marginTop: 12 }}>
+                        <h4>Estado de la evaluación</h4>
+                        <select
+                          value={currentStatus}
+                          onChange={(e) => updateStatus(e.target.value)}
+                          style={{
+                            width: "100%",
+                            padding: "8px",
+                            marginTop: "8px",
+                            fontSize: "14px",
+                            borderRadius: "4px",
+                            border: "1px solid var(--border-color)",
+                            backgroundColor: "var(--card-bg)",
+                            color: "var(--text-color)",
+                          }}
+                        >
+                          <option value="pending_review">
+                            Pendiente de revisión
+                          </option>
+                          <option value="published">Publicado</option>
+                        </select>
+
+                        {modalMaterial?.publishedAt && (
+                          <div
+                            style={{
+                              marginTop: 8,
+                              fontSize: 12,
+                              color: "var(--text-light)",
+                            }}
+                          >
+                            Publicado el:{" "}
+                            {new Date(
+                              modalMaterial.publishedAt
+                            ).toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Student selection for publishing */}
+                      <div className="grade-card" style={{ marginTop: 12 }}>
+                        <h4>Seleccionar estudiantes</h4>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: "var(--text-light)",
+                            marginBottom: 8,
+                          }}
+                        >
+                          Selecciona a qué estudiantes enviar esta evaluación
+                        </div>
+
+                        {selectedCourse?.students &&
+                        selectedCourse.students.length > 0 ? (
+                          <>
+                            {/* Select/Deselect all buttons */}
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: 4,
+                                marginBottom: 8,
+                              }}
+                            >
+                              <button
+                                onClick={selectAllStudents}
+                                style={{
+                                  flex: 1,
+                                  padding: "6px 8px",
+                                  fontSize: "12px",
+                                  borderRadius: "4px",
+                                  border: "1px solid var(--border-color)",
+                                  backgroundColor: "var(--card-bg)",
+                                  color: "var(--text-color)",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Seleccionar todos
+                              </button>
+                              <button
+                                onClick={deselectAllStudents}
+                                style={{
+                                  flex: 1,
+                                  padding: "6px 8px",
+                                  fontSize: "12px",
+                                  borderRadius: "4px",
+                                  border: "1px solid var(--border-color)",
+                                  backgroundColor: "var(--card-bg)",
+                                  color: "var(--text-color)",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Deseleccionar todos
+                              </button>
+                            </div>
+
+                            {/* Student list with checkboxes */}
+                            <div
+                              style={{
+                                maxHeight: "200px",
+                                overflowY: "auto",
+                                border: "1px solid var(--border-color)",
+                                borderRadius: "4px",
+                                padding: "8px",
+                              }}
+                            >
+                              {selectedCourse.students.map((student: any) => (
+                                <label
+                                  key={student._id}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    padding: "6px",
+                                    cursor: "pointer",
+                                    borderRadius: "4px",
+                                    marginBottom: "4px",
+                                    backgroundColor:
+                                      selectedStudentsForPublish.includes(
+                                        student._id
+                                      )
+                                        ? "var(--primary-color-alpha, rgba(79, 70, 229, 0.1))"
+                                        : "transparent",
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedStudentsForPublish.includes(
+                                      student._id
+                                    )}
+                                    onChange={() =>
+                                      toggleStudentSelection(student._id)
+                                    }
+                                    style={{
+                                      marginRight: "8px",
+                                      cursor: "pointer",
+                                    }}
+                                  />
+                                  <div style={{ flex: 1 }}>
+                                    <div
+                                      style={{
+                                        fontSize: "13px",
+                                        fontWeight: 500,
+                                        color: "var(--text-color)",
+                                      }}
+                                    >
+                                      {student.nombre} {student.apellido}
+                                    </div>
+                                    <div
+                                      style={{
+                                        fontSize: "11px",
+                                        color: "var(--text-light)",
+                                      }}
+                                    >
+                                      {student.correo}
+                                    </div>
+                                  </div>
+                                </label>
+                              ))}
+                            </div>
+
+                            {/* Selection counter */}
+                            <div
+                              style={{
+                                marginTop: 8,
+                                fontSize: 12,
+                                color: "var(--text-light)",
+                                textAlign: "center",
+                              }}
+                            >
+                              {selectedStudentsForPublish.length} de{" "}
+                              {selectedCourse.students.length} seleccionados
+                            </div>
+                          </>
+                        ) : (
+                          <div
+                            style={{
+                              fontSize: 13,
+                              color: "var(--text-light)",
+                              textAlign: "center",
+                              padding: "16px",
+                            }}
+                          >
+                            No hay estudiantes inscritos en este curso
+                          </div>
+                        )}
+
+                        <button
+                          className="btn-primary"
+                          onClick={publishToStudent}
+                          disabled={
+                            publishing ||
+                            currentStatus === "published" ||
+                            selectedStudentsForPublish.length === 0
+                          }
+                          style={{
+                            width: "100%",
+                            marginTop: 12,
+                            padding: "10px",
+                            fontSize: "14px",
+                          }}
+                        >
+                          {publishing
+                            ? "Publicando..."
+                            : `Publicar a ${selectedStudentsForPublish.length} estudiante(s)`}
+                        </button>
+                      </div>
+
                       {/* Criteria list with bars */}
                       {modalContent.parsed?.items &&
                         modalContent.parsed.items.length > 0 && (
@@ -1137,6 +3052,454 @@ export default function TeacherPanel() {
               ) : (
                 <div style={{ color: "var(--text-light)", fontSize: 14 }}>
                   No hay contenido para mostrar
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Gestión de Secciones */}
+      {sectionsModalOpen && selectedCourse && (
+        <div
+          className="modal-overlay fade-in"
+          onClick={() => setSectionsModalOpen(false)}
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: "rgba(0,0,0,0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+          }}
+        >
+          <div
+            className="modal scale-in"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "var(--card-bg)",
+              borderRadius: 12,
+              maxWidth: "900px",
+              width: "90vw",
+              maxHeight: "85vh",
+              overflow: "auto",
+              padding: 32,
+              position: "relative",
+            }}
+          >
+            <button
+              className="modal-close-btn"
+              onClick={() => setSectionsModalOpen(false)}
+              aria-label="Cerrar"
+              style={{
+                position: "absolute",
+                top: 16,
+                right: 16,
+                background: "transparent",
+                border: "none",
+                fontSize: 32,
+                cursor: "pointer",
+                color: "var(--text-light)",
+                lineHeight: 1,
+                padding: 0,
+                width: 40,
+                height: 40,
+              }}
+            >
+              ×
+            </button>
+
+            <h2 style={{ marginBottom: 8, fontSize: 24 }}>
+              Gestionar Secciones - {selectedCourse.title}
+            </h2>
+            <p style={{ color: "var(--text-light)", marginBottom: 24 }}>
+              Crea y gestiona las secciones de tu curso. Asigna estudiantes a
+              cada sección.
+            </p>
+
+            {/* Add new section */}
+            <div
+              style={{
+                marginBottom: 32,
+                padding: 24,
+                background: "var(--surface)",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+              }}
+            >
+              <h3 style={{ marginBottom: 16, fontSize: 18 }}>
+                Agregar Nueva Sección
+              </h3>
+              <div
+                style={{ display: "flex", gap: 12, alignItems: "flex-start" }}
+              >
+                <div style={{ flex: 1 }}>
+                  <input
+                    type="text"
+                    placeholder="Ej: 001-D, 002-V"
+                    value={newSectionCode}
+                    onChange={(e) =>
+                      setNewSectionCode(e.target.value.toUpperCase())
+                    }
+                    style={{
+                      width: "100%",
+                      padding: "12px 16px",
+                      border: "1px solid var(--border)",
+                      borderRadius: "6px",
+                      fontSize: "14px",
+                    }}
+                    onKeyPress={(e) => {
+                      if (e.key === "Enter" && newSectionCode.trim()) {
+                        addSection();
+                      }
+                    }}
+                  />
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "var(--text-light)",
+                      marginTop: 8,
+                    }}
+                  >
+                    Formato: 3 dígitos + guión + D (Diurna) o V (Vespertina)
+                  </div>
+                </div>
+                <button
+                  className="primary"
+                  onClick={addSection}
+                  disabled={addingSection || !newSectionCode.trim()}
+                  style={{
+                    padding: "12px 24px",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {addingSection ? "Agregando..." : "+ Agregar"}
+                </button>
+              </div>
+            </div>
+
+            {/* Sections list */}
+            <div>
+              <h3 style={{ marginBottom: 16, fontSize: 18 }}>
+                Secciones Actuales ({selectedCourse.sections?.length || 0})
+              </h3>
+
+              {selectedCourse.sections && selectedCourse.sections.length > 0 ? (
+                <div style={{ display: "grid", gap: 16 }}>
+                  {selectedCourse.sections.map((section: any) => (
+                    <div
+                      key={section.code || section._id}
+                      style={{
+                        border: "1px solid var(--border)",
+                        borderRadius: 8,
+                        padding: 20,
+                        background: "var(--card-bg)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 12,
+                        }}
+                      >
+                        <div>
+                          <h4
+                            style={{ margin: 0, fontSize: 16, fontWeight: 600 }}
+                          >
+                            Sección {section.code}
+                          </h4>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              color: "var(--text-light)",
+                              marginTop: 4,
+                            }}
+                          >
+                            {section.code.endsWith("-D")
+                              ? "Diurna"
+                              : "Vespertina"}{" "}
+                            • {section.students?.length || 0} estudiantes
+                            inscritos
+                          </div>
+                        </div>
+                        <button
+                          className="ghost"
+                          onClick={() => removeSection(section.code)}
+                          style={{
+                            padding: "8px 16px",
+                            color: "var(--error-color, #ef4444)",
+                            fontSize: 13,
+                          }}
+                        >
+                          Eliminar
+                        </button>
+                      </div>
+
+                      {/* Students in this section */}
+                      {section.students && section.students.length > 0 ? (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            display: "grid",
+                            gap: 8,
+                          }}
+                        >
+                          {section.students.map((student: any) => (
+                            <div
+                              key={student._id || student}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                padding: "8px 12px",
+                                background: "var(--surface)",
+                                borderRadius: 6,
+                                fontSize: 13,
+                              }}
+                            >
+                              <div>
+                                <span style={{ fontWeight: 500 }}>
+                                  {student.nombre} {student.apellido}
+                                </span>
+                                <span
+                                  style={{
+                                    color: "var(--text-light)",
+                                    marginLeft: 8,
+                                  }}
+                                >
+                                  {student.correo}
+                                </span>
+                              </div>
+                              <button
+                                className="ghost"
+                                onClick={() =>
+                                  removeStudentFromSection(
+                                    student._id,
+                                    section.code
+                                  )
+                                }
+                                style={{
+                                  padding: "4px 8px",
+                                  fontSize: 12,
+                                  color: "var(--error-color, #ef4444)",
+                                }}
+                              >
+                                Remover
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            padding: "16px",
+                            textAlign: "center",
+                            color: "var(--text-light)",
+                            fontSize: 13,
+                            background: "var(--surface)",
+                            borderRadius: 6,
+                            marginTop: 12,
+                          }}
+                        >
+                          No hay estudiantes en esta sección
+                        </div>
+                      )}
+
+                      {/* Add student to section button */}
+                      <button
+                        onClick={() => {
+                          setSelectedSection(section.code);
+                          // Aquí podrías abrir un sub-modal o expandir una sección de búsqueda
+                        }}
+                        style={{
+                          marginTop: 12,
+                          padding: "8px 12px",
+                          fontSize: 13,
+                          background: "transparent",
+                          border: "1px dashed var(--border)",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                          width: "100%",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        + Agregar estudiantes a esta sección
+                      </button>
+
+                      {selectedSection === section.code && (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            border: "1px solid var(--border)",
+                            borderRadius: 8,
+                            padding: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <input
+                              type="text"
+                              placeholder="Buscar por correo, RUT o nombre..."
+                              value={sectionSearchQuery}
+                              onChange={(e) => {
+                                searchStudentsInCourse(e.target.value);
+                              }}
+                              style={{
+                                flex: 1,
+                                padding: "10px 12px",
+                                border: "1px solid var(--border)",
+                                borderRadius: 6,
+                                fontSize: 14,
+                              }}
+                            />
+                            <button
+                              className="ghost"
+                              onClick={() => {
+                                setSectionSearchQuery("");
+                                setSectionSearchResults([]);
+                                setSelectedSection(null);
+                              }}
+                              style={{ padding: "10px 12px" }}
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+
+                          {sectionSearching && (
+                            <div style={{ padding: 12, textAlign: "center" }}>
+                              <span style={{ color: "var(--text-light)" }}>
+                                Buscando...
+                              </span>
+                            </div>
+                          )}
+
+                          {!sectionSearching &&
+                            sectionSearchResults.length > 0 && (
+                              <div
+                                style={{
+                                  marginTop: 8,
+                                  maxHeight: 240,
+                                  overflowY: "auto",
+                                  borderTop: "1px solid var(--border)",
+                                }}
+                              >
+                                {sectionSearchResults.map(
+                                  (stu: any, idx: number) => {
+                                    // Verificar si ya está en alguna sección del curso
+                                    const enrolledSection = (
+                                      selectedCourse.sections || []
+                                    ).find((s: any) =>
+                                      (s.students || []).some(
+                                        (sid: any) =>
+                                          String(sid._id || sid) ===
+                                          String(stu._id)
+                                      )
+                                    );
+                                    const alreadyHere =
+                                      enrolledSection &&
+                                      enrolledSection.code === section.code;
+                                    const inOther =
+                                      enrolledSection &&
+                                      enrolledSection.code !== section.code;
+                                    return (
+                                      <div
+                                        key={stu._id || idx}
+                                        style={{
+                                          display: "flex",
+                                          justifyContent: "space-between",
+                                          alignItems: "center",
+                                          padding: "10px 0",
+                                          borderBottom:
+                                            "1px solid var(--border)",
+                                        }}
+                                      >
+                                        <div>
+                                          <div style={{ fontWeight: 600 }}>
+                                            {stu.nombre} {stu.apellido}
+                                          </div>
+                                          <div
+                                            style={{
+                                              fontSize: 12,
+                                              color: "var(--text-light)",
+                                            }}
+                                          >
+                                            {stu.correo}{" "}
+                                            {inOther &&
+                                              `• Ya está en ${enrolledSection.code}`}
+                                          </div>
+                                        </div>
+                                        <button
+                                          className={
+                                            alreadyHere || inOther
+                                              ? "ghost"
+                                              : "primary"
+                                          }
+                                          disabled={alreadyHere || inOther}
+                                          onClick={async () => {
+                                            await addStudentToSection(
+                                              stu._id,
+                                              section.code
+                                            );
+                                            setSectionSearchQuery("");
+                                            setSectionSearchResults([]);
+                                          }}
+                                          style={{
+                                            padding: "6px 12px",
+                                            fontSize: 13,
+                                          }}
+                                        >
+                                          {alreadyHere
+                                            ? "Ya en la sección"
+                                            : inOther
+                                            ? "En otra sección"
+                                            : "Agregar"}
+                                        </button>
+                                      </div>
+                                    );
+                                  }
+                                )}
+                              </div>
+                            )}
+
+                          {!sectionSearching &&
+                            sectionSearchQuery.length >= 2 &&
+                            sectionSearchResults.length === 0 && (
+                              <div
+                                style={{
+                                  padding: 12,
+                                  color: "var(--text-light)",
+                                  textAlign: "center",
+                                }}
+                              >
+                                No se encontraron estudiantes
+                              </div>
+                            )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: "60px 20px",
+                    textAlign: "center",
+                    color: "var(--text-light)",
+                    background: "var(--surface)",
+                    borderRadius: 8,
+                  }}
+                >
+                  <p style={{ fontSize: 16, marginBottom: 8 }}>
+                    No hay secciones creadas aún
+                  </p>
+                  <p style={{ fontSize: 14 }}>
+                    Usa el formulario arriba para crear tu primera sección
+                  </p>
                 </div>
               )}
             </div>

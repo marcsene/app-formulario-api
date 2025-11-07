@@ -8,6 +8,10 @@ type Props = {
   items: Item[];
   activeId?: string | null;
   onSelect: (item: Item) => void;
+  onOpenSections?: (sectionCode?: string) => void;
+  // Student mode: show only the student's own section
+  currentUserId?: string;
+  onlyStudentOwnSection?: boolean;
 };
 
 const IconCourse = () => (
@@ -32,7 +36,24 @@ const IconCourse = () => (
   </svg>
 );
 
-const Sidebar: React.FC<Props> = ({ items, activeId, onSelect }) => {
+const Sidebar: React.FC<Props> = ({
+  items,
+  activeId,
+  onSelect,
+  onOpenSections,
+  currentUserId,
+  onlyStudentOwnSection,
+}) => {
+  const activeCourse = items.find((it) => String(it._id) === String(activeId));
+  const allSections = (activeCourse && activeCourse.sections) || [];
+  const visibleSections =
+    onlyStudentOwnSection && currentUserId
+      ? allSections.filter((s: any) =>
+          (s.students || []).some(
+            (sid: any) => String(sid._id || sid) === String(currentUserId)
+          )
+        )
+      : allSections;
   return (
     <aside className="teacher-sidebar">
       <div className="brand">
@@ -69,10 +90,56 @@ const Sidebar: React.FC<Props> = ({ items, activeId, onSelect }) => {
       </nav>
 
       <div style={{ marginTop: 12, padding: 12 }}>
-        <h4>Secciones</h4>
-        <p className="muted">
-          (Próximamente) Organiza secciones por materia aquí.
-        </p>
+        <h4 style={{ margin: "8px 0" }}>Secciones</h4>
+        {!activeCourse || visibleSections.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            {onOpenSections
+              ? "No hay secciones. Usa ‘Gestionar Secciones’."
+              : "No tienes sección asignada."}
+          </p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {visibleSections.map((s: any) => (
+              <button
+                key={s.code || s._id}
+                onClick={() => onOpenSections && onOpenSections(s.code)}
+                style={{
+                  textAlign: "left",
+                  background: "transparent",
+                  border: `1px solid var(--border)`,
+                  color: "var(--text-dark)",
+                  borderRadius: 8,
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                title={`Abrir sección ${s.code}`}
+              >
+                <div style={{ fontWeight: 600 }}>Sección {s.code}</div>
+                <div style={{ fontSize: 12, color: "var(--text-light)" }}>
+                  {s.students?.length || 0} estudiantes
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+        {onOpenSections && (
+          <div style={{ marginTop: 8 }}>
+            <button
+              onClick={() => onOpenSections && onOpenSections()}
+              style={{
+                width: "100%",
+                background: "var(--card-bg)",
+                color: "var(--text-dark)",
+                border: `1px dashed var(--border)`,
+                padding: "8px 10px",
+                borderRadius: 8,
+                cursor: "pointer",
+              }}
+            >
+              Gestionar Secciones
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );
