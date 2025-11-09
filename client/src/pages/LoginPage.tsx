@@ -40,6 +40,7 @@ function LoginPage() {
         navigate("/");
       }
     } catch (err) {
+      console.error(err);
       setError("No se pudo conectar al servidor");
     }
   }
