@@ -10,6 +10,7 @@ const jwt = require("jsonwebtoken");
 
 const User = require("./models/User");
 const Course = require("./models/Course");
+const Section = require("./models/Section");
 const multer = require("multer");
 const fs = require("fs");
 
@@ -985,6 +986,142 @@ app.delete(
 );
 
 // ===== FIN SECCIÓN MANAGEMENT =====
+
+// --- Section collection endpoints (new model) ---
+// List sections (optionally filter by course id)
+app.get("/api/sections", async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.course) filter.course = req.query.course;
+    const sections = await Section.find(filter)
+      .populate("teachers", "nombre apellido correo")
+      .populate("students", "nombre apellido correo")
+      .limit(200);
+    return res.json(sections);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Get a section by id (with gradebook student info)
+app.get("/api/sections/:id", authenticate, async (req, res) => {
+  try {
+    const sec = await Section.findById(req.params.id).populate(
+      "teachers students gradebook.student",
+      "nombre apellido correo"
+    );
+    if (!sec) return res.status(404).json({ message: "Sección no encontrada" });
+
+    // If requester is Estudiante, only allow access if the student belongs to the section
+    if (req.user.perfil === "Estudiante") {
+      const belongs = (sec.students || []).some(
+        (s) => String(s._id || s) === String(req.user.id)
+      );
+      if (!belongs) return res.status(403).json({ message: "No autorizado" });
+    }
+
+    return res.json(sec);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Create a new Section (teacher or admin)
+app.post("/api/sections", authenticate, async (req, res) => {
+  try {
+    const { course: courseId, code, term } = req.body;
+    if (!courseId || !code) return res.status(400).json({ message: "course y code requeridos" });
+
+    // Basic check: allow only Docente or Administrador
+    if (req.user.perfil !== "Docente" && req.user.perfil !== "Administrador") {
+      return res.status(403).json({ message: "No autorizado" });
+    }
+
+    // Ensure no duplicate
+    const exists = await Section.findOne({ course: courseId, code }).exec();
+    if (exists) return res.status(409).json({ message: "Sección ya existe" });
+
+    const sec = new Section({ course: courseId, code, term, teachers: [req.user.id] });
+    await sec.save();
+    return res.status(201).json(sec);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Get gradebook for a section. Students see only their row; teachers/admins see all.
+app.get("/api/sections/:id/gradebook", authenticate, async (req, res) => {
+  try {
+    const sec = await Section.findById(req.params.id).populate("gradebook.student", "nombre apellido correo");
+    if (!sec) return res.status(404).json({ message: "Sección no encontrada" });
+
+    if (req.user.perfil === "Estudiante") {
+      const entry = (sec.gradebook || []).find((g) => String(g.student._id || g.student) === String(req.user.id));
+      return res.json({ gradebook: entry ? [entry] : [] });
+    }
+
+    // teachers/admins: return full gradebook
+    return res.json({ gradebook: sec.gradebook || [] });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Add or update evaluation entry in gradebook for a student (teacher/admin only)
+app.post("/api/sections/:id/gradebook/:studentId", authenticate, express.json(), async (req, res) => {
+  try {
+    const sec = await Section.findById(req.params.id);
+    if (!sec) return res.status(404).json({ message: "Sección no encontrada" });
+
+    // Authorization: must be teacher of the section or admin
+    const isTeacher = (sec.teachers || []).some((t) => String(t) === String(req.user.id));
+    if (!isTeacher && req.user.perfil !== "Administrador") return res.status(403).json({ message: "No autorizado" });
+
+    const studentId = req.params.studentId;
+    const payload = req.body || {};
+    if (!payload.label && typeof payload.scorePercent !== 'number' && typeof payload.finalScore !== 'number') {
+      return res.status(400).json({ message: "Payload inválido" });
+    }
+
+    // find or create gradebook entry for student
+    let entry = (sec.gradebook || []).find((g) => String(g.student) === String(studentId));
+    if (!entry) {
+      entry = { student: studentId, evaluations: [] };
+      sec.gradebook = sec.gradebook || [];
+      sec.gradebook.push(entry);
+    }
+
+    // If payload includes evaluationId or label, create a new evaluation record
+    const evalRecord = {
+      evaluationId: payload.evaluationId || undefined,
+      label: payload.label || payload.label || "(sin etiqueta)",
+      scorePercent: typeof payload.scorePercent === 'number' ? payload.scorePercent : undefined,
+      finalScore: typeof payload.finalScore === 'number' ? payload.finalScore : undefined,
+      feedback: payload.feedback || null,
+      published: payload.published === true,
+      publishedAt: payload.published === true ? new Date() : undefined,
+      updatedAt: new Date(),
+    };
+
+    entry.evaluations = entry.evaluations || [];
+    entry.evaluations.push(evalRecord);
+
+    // recompute simple averages
+    if (typeof sec.recomputeAverages === 'function') sec.recomputeAverages();
+
+    await sec.save();
+    await sec.populate("gradebook.student", "nombre apellido correo");
+    return res.json({ ok: true, gradebook: entry });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
 
 // Migrate ramos from a specific user into Course documents.
 // Usage: POST /api/courses/migrate-user/:userId?removeAfter=true
