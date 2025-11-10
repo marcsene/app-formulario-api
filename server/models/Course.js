@@ -24,6 +24,9 @@ const courseSchema = new mongoose.Schema(
         unit: String,
         evaluation: String, // relative path to evaluation file
         rubric: String, // relative path to rubric file
+        // Código de sección a la que pertenece este material (ej: "001-D").
+        // Permite separar historial y contenido por sección.
+        sectionCode: { type: String },
         uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
         aiResult: { type: Object },
         aiPrompt: String, // prompt usado en upload o análisis

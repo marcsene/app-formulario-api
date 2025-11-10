@@ -104,6 +104,22 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Sort arrays of users by apellido, then nombre (case-insensitive)
+function sortPeopleAlpha(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.slice().sort((a, b) => {
+    const aLast = (a.apellido || "").toLowerCase();
+    const bLast = (b.apellido || "").toLowerCase();
+    if (aLast < bLast) return -1;
+    if (aLast > bLast) return 1;
+    const aFirst = (a.nombre || "").toLowerCase();
+    const bFirst = (b.nombre || "").toLowerCase();
+    if (aFirst < bFirst) return -1;
+    if (aFirst > bFirst) return 1;
+    return 0;
+  });
+}
+
 app.post("/api/register", async (req, res) => {
   try {
     const { nombre, apellido, rut, correo, perfil, password, ramos } = req.body;
@@ -246,7 +262,8 @@ app.get("/api/users/search", authenticate, async (req, res) => {
       ],
     })
       .select("_id nombre apellido correo rut")
-      .limit(20);
+      .sort({ apellido: 1, nombre: 1 })
+      .limit(50);
 
     return res.json(users);
   } catch (err) {
@@ -307,7 +324,18 @@ app.get("/api/courses", async (req, res) => {
       .populate("teachers", "nombre apellido correo")
       .populate("students", "nombre apellido correo")
       .populate("sections.students", "nombre apellido correo");
-    return res.json(courses);
+    const normalized = courses.map((c) => {
+      const clone = c.toObject();
+      clone.students = sortPeopleAlpha(clone.students);
+      if (Array.isArray(clone.sections)) {
+        clone.sections = clone.sections.map((s) => ({
+          ...s,
+          students: sortPeopleAlpha(s.students),
+        }));
+      }
+      return clone;
+    });
+    return res.json(normalized);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Error interno" });
@@ -401,10 +429,32 @@ app.post(
 
       // capture any AI prompt provided at upload time so we can reuse it later
       const rawAiPrompt = String(req.body.aiPrompt || "").trim();
+      // Optional: section code to attach this material to a specific section of the course
+      const rawSection = String(req.body.sectionCode || "").trim();
+      let sectionCode = null;
+      if (rawSection) {
+        // Validate format and membership in course.sections
+        if (!/^\d{3}-[DV]$/.test(rawSection)) {
+          return res.status(400).json({
+            message:
+              "Código de sección inválido. Formato esperado: 001-D o 001-V",
+          });
+        }
+        const exists = (course.sections || []).some(
+          (s) => s.code === rawSection
+        );
+        if (!exists) {
+          return res
+            .status(404)
+            .json({ message: "Sección no encontrada en este curso" });
+        }
+        sectionCode = rawSection;
+      }
       const material = {
         unit: unit || "General",
         evaluation: evalFile ? path.basename(evalFile.path) : null,
         rubric: rubFile ? path.basename(rubFile.path) : null,
+        sectionCode: sectionCode || null,
         uploadedBy: userId,
         createdAt: new Date(),
         aiPrompt: rawAiPrompt || null,
@@ -459,6 +509,11 @@ app.get("/api/courses/:id/materials", async (req, res) => {
     }
 
     let mats = Array.isArray(course.materials) ? course.materials.slice() : [];
+    // Optional filter by section via query ?section=001-D
+    const qSection = String(req.query.section || "").trim();
+    if (qSection) {
+      mats = mats.filter((m) => String(m.sectionCode || "") === qSection);
+    }
     if (reqUser && reqUser.perfil === "Docente") {
       const uid = String(reqUser.id);
       mats = mats.filter((m) => {
@@ -474,6 +529,7 @@ app.get("/api/courses/:id/materials", async (req, res) => {
       unit: m.unit,
       evaluationUrl: m.evaluation ? host + "/uploads/" + m.evaluation : null,
       rubricUrl: m.rubric ? host + "/uploads/" + m.rubric : null,
+      sectionCode: m.sectionCode || null,
       uploadedBy: m.uploadedBy,
       createdAt: m.createdAt,
       // include any prompt saved with the material so front-end can show/use it
@@ -774,7 +830,15 @@ app.post("/api/courses/:id/sections", authenticate, async (req, res) => {
     await course.populate("students", "nombre apellido correo");
     await course.populate("sections.students", "nombre apellido correo");
 
-    return res.status(201).json(course);
+    const out = course.toObject();
+    out.students = sortPeopleAlpha(out.students);
+    if (Array.isArray(out.sections)) {
+      out.sections = out.sections.map((s) => ({
+        ...s,
+        students: sortPeopleAlpha(s.students),
+      }));
+    }
+    return res.status(201).json(out);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Error interno" });
@@ -817,7 +881,15 @@ app.delete(
       await course.populate("students", "nombre apellido correo");
       await course.populate("sections.students", "nombre apellido correo");
 
-      return res.json(course);
+      const out = course.toObject();
+      out.students = sortPeopleAlpha(out.students);
+      if (Array.isArray(out.sections)) {
+        out.sections = out.sections.map((s) => ({
+          ...s,
+          students: sortPeopleAlpha(s.students),
+        }));
+      }
+      return res.json(out);
     } catch (err) {
       console.error(err);
       return res.status(500).json({ message: "Error interno" });
@@ -906,7 +978,15 @@ app.post(
       await course.populate("teachers", "nombre apellido correo");
       await course.populate("students", "nombre apellido correo");
       await course.populate("sections.students", "nombre apellido correo");
-      return res.json(course);
+      const out = course.toObject();
+      out.students = sortPeopleAlpha(out.students);
+      if (Array.isArray(out.sections)) {
+        out.sections = out.sections.map((s) => ({
+          ...s,
+          students: sortPeopleAlpha(s.students),
+        }));
+      }
+      return res.json(out);
     } catch (err) {
       console.error(err);
       return res.status(500).json({ message: "Error interno" });
@@ -976,7 +1056,15 @@ app.delete(
       await course.populate("teachers", "nombre apellido correo");
       await course.populate("students", "nombre apellido correo");
       await course.populate("sections.students", "nombre apellido correo");
-      return res.json(course);
+      const out = course.toObject();
+      out.students = sortPeopleAlpha(out.students);
+      if (Array.isArray(out.sections)) {
+        out.sections = out.sections.map((s) => ({
+          ...s,
+          students: sortPeopleAlpha(s.students),
+        }));
+      }
+      return res.json(out);
     } catch (err) {
       console.error(err);
       return res.status(500).json({ message: "Error interno" });
@@ -1041,10 +1129,19 @@ app.get("/api/courses/:id", async (req, res) => {
   try {
     const course = await Course.findById(req.params.id)
       .populate("teachers", "nombre apellido correo")
-      .populate("students", "nombre apellido correo");
+      .populate("students", "nombre apellido correo")
+      .populate("sections.students", "nombre apellido correo");
     if (!course)
       return res.status(404).json({ message: "Curso no encontrado" });
-    return res.json(course);
+    const out = course.toObject();
+    out.students = sortPeopleAlpha(out.students);
+    if (Array.isArray(out.sections)) {
+      out.sections = out.sections.map((s) => ({
+        ...s,
+        students: sortPeopleAlpha(s.students),
+      }));
+    }
+    return res.json(out);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Error interno" });

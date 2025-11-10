@@ -113,6 +113,8 @@ export default function TeacherPanel() {
   const [evaluationFile, setEvaluationFile] = useState<File | null>(null);
   const [rubricFile, setRubricFile] = useState<File | null>(null);
   const [aiPrompt, setAiPrompt] = useState<string>("");
+  // New: section selection for materials
+  const [sectionCode, setSectionCode] = useState<string>("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -858,6 +860,14 @@ export default function TeacherPanel() {
       setUploadError("Por favor selecciona curso, evaluación y rúbrica.");
       return;
     }
+    // If the course has sections defined, require section selection
+    const hasSections =
+      Array.isArray(selectedCourse.sections) &&
+      selectedCourse.sections.length > 0;
+    if (hasSections && !sectionCode) {
+      setUploadError("Selecciona una sección antes de subir la evaluación.");
+      return;
+    }
     setUploading(true);
     setUploadError(null);
     setUploadProgress(0);
@@ -869,6 +879,7 @@ export default function TeacherPanel() {
       formData.append("evaluation", evaluationFile);
       formData.append("rubric", rubricFile);
       if (aiPrompt.trim()) formData.append("aiPrompt", aiPrompt.trim());
+      if (sectionCode) formData.append("sectionCode", sectionCode);
 
       // Use XHR to track upload progress
       await new Promise<void>((resolve, reject) => {
@@ -1037,7 +1048,18 @@ export default function TeacherPanel() {
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (res.ok) {
-        const students = await res.json();
+        const students = (await res.json()) || [];
+        students.sort((a: any, b: any) => {
+          const aLast = (a.apellido || "").toLowerCase();
+          const bLast = (b.apellido || "").toLowerCase();
+          if (aLast < bLast) return -1;
+          if (aLast > bLast) return 1;
+          const aFirst = (a.nombre || "").toLowerCase();
+          const bFirst = (b.nombre || "").toLowerCase();
+          if (aFirst < bFirst) return -1;
+          if (aFirst > bFirst) return 1;
+          return 0;
+        });
         setSearchResults(students);
       } else {
         setSearchResults([]);
@@ -1477,6 +1499,24 @@ export default function TeacherPanel() {
                       </select>
                     </div>
 
+                    {selectedCourse?.sections &&
+                      selectedCourse.sections.length > 0 && (
+                        <div className="form-group">
+                          <label>Sección del curso</label>
+                          <select
+                            value={sectionCode}
+                            onChange={(e) => setSectionCode(e.target.value)}
+                          >
+                            <option value="">-- Selecciona sección --</option>
+                            {selectedCourse.sections.map((s: any) => (
+                              <option key={s.code} value={s.code}>
+                                {s.code}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
                     <div className="form-group">
                       <label>Archivo de evaluación (pdf/docx)</label>
                       <input
@@ -1554,92 +1594,110 @@ export default function TeacherPanel() {
                   {/* History section */}
                   {materials.length > 0 ? (
                     <div className="history-section">
-                      {/* Group materials by unit */}
+                      {/* Group materials by section then unit */}
                       {(() => {
-                        const groups: Record<string, any[]> = {};
+                        const sectionGroups: Record<string, any[]> = {};
                         for (const m of materials) {
-                          const u = m.unit || "Sin unidad";
-                          if (!groups[u]) groups[u] = [];
-                          groups[u].push(m);
+                          const s = m.sectionCode || "Sin sección";
+                          if (!sectionGroups[s]) sectionGroups[s] = [];
+                          sectionGroups[s].push(m);
                         }
-                        return Object.keys(groups).map((unitName) => (
-                          <div key={unitName} className="history-unit-group">
-                            <h4>{unitName}</h4>
-                            <ul>
-                              {groups[unitName].map((m, idx) => (
-                                <li key={idx} className="history-item">
-                                  <div className="history-item-content">
-                                    <div className="history-item-info">
-                                      <div className="history-item-links">
-                                        {m.evaluationUrl && (
-                                          <a
-                                            href={m.evaluationUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                          >
-                                            Evaluación
-                                          </a>
-                                        )}
-                                        {m.rubricUrl && (
-                                          <a
-                                            href={m.rubricUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                          >
-                                            Rúbrica
-                                          </a>
-                                        )}
-                                        <span className="history-item-date">
-                                          {new Date(
-                                            m.createdAt
-                                          ).toLocaleString()}
-                                        </span>
-                                      </div>
-
-                                      {m.aiResult ? (
-                                        <div className="history-item-ai">
-                                          <div className="ai-status">
-                                            Análisis disponible
+                        return Object.keys(sectionGroups).map((sectionName) => {
+                          const byUnit: Record<string, any[]> = {};
+                          for (const m of sectionGroups[sectionName]) {
+                            const u = m.unit || "Sin unidad";
+                            if (!byUnit[u]) byUnit[u] = [];
+                            byUnit[u].push(m);
+                          }
+                          return (
+                            <div
+                              key={sectionName}
+                              className="history-section-group"
+                            >
+                              <h3 style={{ marginTop: 24 }}>{sectionName}</h3>
+                              {Object.keys(byUnit).map((unitName) => (
+                                <div
+                                  key={unitName}
+                                  className="history-unit-group"
+                                >
+                                  <h4>{unitName}</h4>
+                                  <ul>
+                                    {byUnit[unitName].map((m, idx) => (
+                                      <li key={idx} className="history-item">
+                                        <div className="history-item-content">
+                                          <div className="history-item-info">
+                                            <div className="history-item-links">
+                                              {m.evaluationUrl && (
+                                                <a
+                                                  href={m.evaluationUrl}
+                                                  target="_blank"
+                                                  rel="noreferrer"
+                                                >
+                                                  Evaluación
+                                                </a>
+                                              )}
+                                              {m.rubricUrl && (
+                                                <a
+                                                  href={m.rubricUrl}
+                                                  target="_blank"
+                                                  rel="noreferrer"
+                                                >
+                                                  Rúbrica
+                                                </a>
+                                              )}
+                                              <span className="history-item-date">
+                                                {new Date(
+                                                  m.createdAt
+                                                ).toLocaleString()}
+                                              </span>
+                                            </div>
+                                            {m.aiResult ? (
+                                              <div className="history-item-ai">
+                                                <div className="ai-status">
+                                                  Análisis disponible
+                                                </div>
+                                                <button
+                                                  className="btn-link"
+                                                  onClick={() => {
+                                                    setModalOpenMode("view");
+                                                    setModalContent(m.aiResult);
+                                                    setModalMaterial(m);
+                                                    setCurrentStatus(
+                                                      m.status ||
+                                                        "pending_review"
+                                                    );
+                                                    setModalOpen(true);
+                                                  }}
+                                                >
+                                                  Ver análisis
+                                                </button>
+                                              </div>
+                                            ) : (
+                                              <div className="history-item-no-ai">
+                                                Sin análisis AI aún
+                                              </div>
+                                            )}
                                           </div>
-                                          <button
-                                            className="btn-link"
-                                            onClick={() => {
-                                              setModalOpenMode("view");
-                                              setModalContent(m.aiResult);
-                                              setModalMaterial(m);
-                                              setCurrentStatus(
-                                                m.status || "pending_review"
-                                              );
-                                              setModalOpen(true);
-                                            }}
-                                          >
-                                            Ver análisis
-                                          </button>
+                                          <div className="history-item-actions">
+                                            <PromptAnalyzer
+                                              material={m}
+                                              courseId={selectedCourse?._id}
+                                              onDone={async () => {
+                                                await loadMaterials(
+                                                  selectedCourse._id
+                                                );
+                                              }}
+                                            />
+                                          </div>
                                         </div>
-                                      ) : (
-                                        <div className="history-item-no-ai">
-                                          Sin análisis AI aún
-                                        </div>
-                                      )}
-                                    </div>
-
-                                    <div className="history-item-actions">
-                                      <PromptAnalyzer
-                                        material={m}
-                                        courseId={selectedCourse?._id}
-                                        onDone={async () => {
-                                          await loadMaterials(
-                                            selectedCourse._id
-                                          );
-                                        }}
-                                      />
-                                    </div>
-                                  </div>
-                                </li>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
                               ))}
-                            </ul>
-                          </div>
-                        ));
+                            </div>
+                          );
+                        });
                       })()}
                     </div>
                   ) : (
@@ -1791,8 +1849,20 @@ export default function TeacherPanel() {
                             borderRadius: "6px",
                           }}
                         >
-                          {selectedCourse.students.map(
-                            (student: any, idx: number) => (
+                          {selectedCourse.students
+                            .slice()
+                            .sort((a: any, b: any) => {
+                              const aLast = (a.apellido || "").toLowerCase();
+                              const bLast = (b.apellido || "").toLowerCase();
+                              if (aLast < bLast) return -1;
+                              if (aLast > bLast) return 1;
+                              const aFirst = (a.nombre || "").toLowerCase();
+                              const bFirst = (b.nombre || "").toLowerCase();
+                              if (aFirst < bFirst) return -1;
+                              if (aFirst > bFirst) return 1;
+                              return 0;
+                            })
+                            .map((student: any, idx: number) => (
                               <div
                                 key={student._id || idx}
                                 style={{
@@ -1835,8 +1905,7 @@ export default function TeacherPanel() {
                                   Remover
                                 </button>
                               </div>
-                            )
-                          )}
+                            ))}
                         </div>
                       ) : (
                         <div
@@ -2456,92 +2525,116 @@ export default function TeacherPanel() {
                         </div>
                       )}
 
-                      {((modalMaterial?.teacherOverride?.strengths &&
-                        modalMaterial.teacherOverride.strengths.length > 0) ||
-                        (Array.isArray(modalContent.parsed?.strengths) &&
-                          modalContent.parsed.strengths.length > 0)) && (
-                        <div className="modal-section">
-                          <strong>Fortalezas</strong>
-                          {modalMaterial?.teacherOverride?.strengths && (
-                            <div
-                              style={{
-                                fontSize: 12,
-                                color: "var(--accent)",
-                                marginBottom: 4,
-                              }}
-                            >
-                              Editado por docente
-                            </div>
-                          )}
-                          <ul>
-                            {(
-                              modalMaterial?.teacherOverride?.strengths ||
-                              modalContent.parsed?.strengths ||
-                              []
-                            ).map((s: any, i: number) => (
-                              <li key={i}>{s}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      {(() => {
+                        const overrideArr = Array.isArray(
+                          modalMaterial?.teacherOverride?.strengths
+                        )
+                          ? modalMaterial?.teacherOverride?.strengths
+                          : [];
+                        const parsedArr = Array.isArray(
+                          modalContent.parsed?.strengths
+                        )
+                          ? modalContent.parsed?.strengths
+                          : [];
+                        const toShow =
+                          overrideArr.length > 0 ? overrideArr : parsedArr;
+                        if (toShow.length === 0) return null;
+                        return (
+                          <div className="modal-section">
+                            <strong>Fortalezas</strong>
+                            {overrideArr.length > 0 && (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--accent)",
+                                  marginBottom: 4,
+                                }}
+                              >
+                                Editado por docente
+                              </div>
+                            )}
+                            <ul>
+                              {toShow.map((s: any, i: number) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })()}
 
-                      {((modalMaterial?.teacherOverride?.weaknesses &&
-                        modalMaterial.teacherOverride.weaknesses.length > 0) ||
-                        (Array.isArray(modalContent.parsed?.weaknesses) &&
-                          modalContent.parsed.weaknesses.length > 0)) && (
-                        <div className="modal-section">
-                          <strong>Debilidades</strong>
-                          {modalMaterial?.teacherOverride?.weaknesses && (
-                            <div
-                              style={{
-                                fontSize: 12,
-                                color: "var(--accent)",
-                                marginBottom: 4,
-                              }}
-                            >
-                              Editado por docente
-                            </div>
-                          )}
-                          <ul>
-                            {(
-                              modalMaterial?.teacherOverride?.weaknesses ||
-                              modalContent.parsed?.weaknesses ||
-                              []
-                            ).map((s: any, i: number) => (
-                              <li key={i}>{s}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      {(() => {
+                        const overrideArr = Array.isArray(
+                          modalMaterial?.teacherOverride?.weaknesses
+                        )
+                          ? modalMaterial?.teacherOverride?.weaknesses
+                          : [];
+                        const parsedArr = Array.isArray(
+                          modalContent.parsed?.weaknesses
+                        )
+                          ? modalContent.parsed?.weaknesses
+                          : [];
+                        const toShow =
+                          overrideArr.length > 0 ? overrideArr : parsedArr;
+                        if (toShow.length === 0) return null;
+                        return (
+                          <div className="modal-section">
+                            <strong>Debilidades</strong>
+                            {overrideArr.length > 0 && (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--accent)",
+                                  marginBottom: 4,
+                                }}
+                              >
+                                Editado por docente
+                              </div>
+                            )}
+                            <ul>
+                              {toShow.map((s: any, i: number) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })()}
 
-                      {((modalMaterial?.teacherOverride?.suggestions &&
-                        modalMaterial.teacherOverride.suggestions.length > 0) ||
-                        (Array.isArray(modalContent.parsed?.suggestions) &&
-                          modalContent.parsed.suggestions.length > 0)) && (
-                        <div className="modal-section">
-                          <strong>Sugerencias</strong>
-                          {modalMaterial?.teacherOverride?.suggestions && (
-                            <div
-                              style={{
-                                fontSize: 12,
-                                color: "var(--accent)",
-                                marginBottom: 4,
-                              }}
-                            >
-                              Editado por docente
-                            </div>
-                          )}
-                          <ul>
-                            {(
-                              modalMaterial?.teacherOverride?.suggestions ||
-                              modalContent.parsed?.suggestions ||
-                              []
-                            ).map((s: any, i: number) => (
-                              <li key={i}>{s}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                      {(() => {
+                        const overrideArr = Array.isArray(
+                          modalMaterial?.teacherOverride?.suggestions
+                        )
+                          ? modalMaterial?.teacherOverride?.suggestions
+                          : [];
+                        const parsedArr = Array.isArray(
+                          modalContent.parsed?.suggestions
+                        )
+                          ? modalContent.parsed?.suggestions
+                          : [];
+                        const toShow =
+                          overrideArr.length > 0 ? overrideArr : parsedArr;
+                        if (toShow.length === 0) return null;
+                        return (
+                          <div className="modal-section">
+                            <strong>Sugerencias</strong>
+                            {overrideArr.length > 0 && (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--accent)",
+                                  marginBottom: 4,
+                                }}
+                              >
+                                Editado por docente
+                              </div>
+                            )}
+                            <ul>
+                              {toShow.map((s: any, i: number) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })()}
 
                       {(modalMaterial?.teacherOverride?.feedback ||
                         modalContent.parsed?.feedback) && (
@@ -2907,58 +3000,75 @@ export default function TeacherPanel() {
                                 padding: "8px",
                               }}
                             >
-                              {selectedCourse.students.map((student: any) => (
-                                <label
-                                  key={student._id}
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    padding: "6px",
-                                    cursor: "pointer",
-                                    borderRadius: "4px",
-                                    marginBottom: "4px",
-                                    backgroundColor:
-                                      selectedStudentsForPublish.includes(
-                                        student._id
-                                      )
-                                        ? "var(--primary-color-alpha, rgba(79, 70, 229, 0.1))"
-                                        : "transparent",
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedStudentsForPublish.includes(
-                                      student._id
-                                    )}
-                                    onChange={() =>
-                                      toggleStudentSelection(student._id)
-                                    }
+                              {selectedCourse.students
+                                .slice()
+                                .sort((a: any, b: any) => {
+                                  const aLast = (
+                                    a.apellido || ""
+                                  ).toLowerCase();
+                                  const bLast = (
+                                    b.apellido || ""
+                                  ).toLowerCase();
+                                  if (aLast < bLast) return -1;
+                                  if (aLast > bLast) return 1;
+                                  const aFirst = (a.nombre || "").toLowerCase();
+                                  const bFirst = (b.nombre || "").toLowerCase();
+                                  if (aFirst < bFirst) return -1;
+                                  if (aFirst > bFirst) return 1;
+                                  return 0;
+                                })
+                                .map((student: any) => (
+                                  <label
+                                    key={student._id}
                                     style={{
-                                      marginRight: "8px",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      padding: "6px",
                                       cursor: "pointer",
+                                      borderRadius: "4px",
+                                      marginBottom: "4px",
+                                      backgroundColor:
+                                        selectedStudentsForPublish.includes(
+                                          student._id
+                                        )
+                                          ? "var(--primary-color-alpha, rgba(79, 70, 229, 0.1))"
+                                          : "transparent",
                                     }}
-                                  />
-                                  <div style={{ flex: 1 }}>
-                                    <div
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedStudentsForPublish.includes(
+                                        student._id
+                                      )}
+                                      onChange={() =>
+                                        toggleStudentSelection(student._id)
+                                      }
                                       style={{
-                                        fontSize: "13px",
-                                        fontWeight: 500,
-                                        color: "var(--text-color)",
+                                        marginRight: "8px",
+                                        cursor: "pointer",
                                       }}
-                                    >
-                                      {student.nombre} {student.apellido}
+                                    />
+                                    <div style={{ flex: 1 }}>
+                                      <div
+                                        style={{
+                                          fontSize: "13px",
+                                          fontWeight: 500,
+                                          color: "var(--text-color)",
+                                        }}
+                                      >
+                                        {student.nombre} {student.apellido}
+                                      </div>
+                                      <div
+                                        style={{
+                                          fontSize: "11px",
+                                          color: "var(--text-light)",
+                                        }}
+                                      >
+                                        {student.correo}
+                                      </div>
                                     </div>
-                                    <div
-                                      style={{
-                                        fontSize: "11px",
-                                        color: "var(--text-light)",
-                                      }}
-                                    >
-                                      {student.correo}
-                                    </div>
-                                  </div>
-                                </label>
-                              ))}
+                                  </label>
+                                ))}
                             </div>
 
                             {/* Selection counter */}
@@ -3250,50 +3360,63 @@ export default function TeacherPanel() {
                             gap: 8,
                           }}
                         >
-                          {section.students.map((student: any) => (
-                            <div
-                              key={student._id || student}
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                padding: "8px 12px",
-                                background: "var(--surface)",
-                                borderRadius: 6,
-                                fontSize: 13,
-                              }}
-                            >
-                              <div>
-                                <span style={{ fontWeight: 500 }}>
-                                  {student.nombre} {student.apellido}
-                                </span>
-                                <span
-                                  style={{
-                                    color: "var(--text-light)",
-                                    marginLeft: 8,
-                                  }}
-                                >
-                                  {student.correo}
-                                </span>
-                              </div>
-                              <button
-                                className="ghost"
-                                onClick={() =>
-                                  removeStudentFromSection(
-                                    student._id,
-                                    section.code
-                                  )
-                                }
+                          {section.students
+                            .slice()
+                            .sort((a: any, b: any) => {
+                              const aLast = (a.apellido || "").toLowerCase();
+                              const bLast = (b.apellido || "").toLowerCase();
+                              if (aLast < bLast) return -1;
+                              if (aLast > bLast) return 1;
+                              const aFirst = (a.nombre || "").toLowerCase();
+                              const bFirst = (b.nombre || "").toLowerCase();
+                              if (aFirst < bFirst) return -1;
+                              if (aFirst > bFirst) return 1;
+                              return 0;
+                            })
+                            .map((student: any) => (
+                              <div
+                                key={student._id || student}
                                 style={{
-                                  padding: "4px 8px",
-                                  fontSize: 12,
-                                  color: "var(--error-color, #ef4444)",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  padding: "8px 12px",
+                                  background: "var(--surface)",
+                                  borderRadius: 6,
+                                  fontSize: 13,
                                 }}
                               >
-                                Remover
-                              </button>
-                            </div>
-                          ))}
+                                <div>
+                                  <span style={{ fontWeight: 500 }}>
+                                    {student.nombre} {student.apellido}
+                                  </span>
+                                  <span
+                                    style={{
+                                      color: "var(--text-light)",
+                                      marginLeft: 8,
+                                    }}
+                                  >
+                                    {student.correo}
+                                  </span>
+                                </div>
+                                <button
+                                  className="ghost"
+                                  onClick={() =>
+                                    removeStudentFromSection(
+                                      student._id,
+                                      section.code
+                                    )
+                                  }
+                                  style={{
+                                    padding: "4px 8px",
+                                    fontSize: 12,
+                                    color: "var(--error-color, #ef4444)",
+                                  }}
+                                >
+                                  Remover
+                                </button>
+                              </div>
+                            ))}
                         </div>
                       ) : (
                         <div
