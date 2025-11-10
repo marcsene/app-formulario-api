@@ -1,0 +1,205 @@
+:root {
+  --radius: 20px;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial;
+}
+
+body {
+  margin: 0;
+}
+.register-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0px 16px;
+  background-color: var(--panel-bg);
+  transition: background-color 0.3s ease;
+}
+.card {
+  width: 100%;
+  max-width: 720px;
+  background: var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 28px;
+}
+.card-header {
+  text-align: center;
+  margin-bottom: 18px;
+}
+.brand {
+  height: 44px;
+  display: block;
+  margin: 0 auto 8px;
+  font-size: 30px;
+}
+img.brand {
+  height: 5rem;
+}
+
+.card-header h2 {
+  margin: 0;
+  font-size: 25px;
+  color: #1f1f1f;
+}
+.muted {
+  color: var(--muted);
+  font-size: 15px;
+  margin-top: 6px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.row {
+  display: flex;
+  gap: 12px;
+}
+.field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.field label {
+  font-size: 13px;
+  color: #1f1f1f;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.field input {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 14px;
+  outline: none;
+  background: var(--input-bg);
+  color: var(--text-dark);
+  transition: all 0.3s ease;
+}
+.field input:focus {
+  box-shadow: 0 0 0 4px rgba(255, 183, 0, 0.15);
+  border-color: var(--accent);
+}
+.perfil-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.perfil-buttons button {
+  padding: 8px 12px;
+  border-radius: 30px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text-dark);
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+.perfil-buttons button.active {
+  background: #307fe2;
+  color: white;
+  border-color: transparent;
+}
+
+.perfil-buttons button:hover {
+  background: var(--surface);
+  border-color: var(--accent);
+  transition: 0.3s;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+.primary {
+  background: #307fe2;
+  color: white;
+  border: none;
+  padding: 10px 14px;
+  border-radius: 30px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.primary:hover:not(:disabled) {
+  opacity: 0.85;
+}
+.ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dark);
+  padding: 10px 14px;
+  border-radius: 30px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.ghost:hover {
+  background: var(--surface);
+  border-color: var(--accent);
+  transition: 0.3s;
+}
+
+.error {
+  color: var(--error-text);
+  font-size: 13px;
+  margin-top: 6px;
+}
+.form-error {
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .row {
+    flex-direction: column;
+  }
+  .card {
+    padding: 20px;
+  }
+}
+
+/* Ramos list */
+.ramos-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ramos-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-dark);
+  transition: all 0.3s ease;
+}
+.ramos-item .small {
+  padding: 6px 8px;
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  color: white;
+  box-shadow: var(--shadow);
+}
+.toast-success {
+  background: var(--success-text);
+}
+.toast-error {
+  background: var(--error-text);
+}

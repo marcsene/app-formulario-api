@@ -1,0 +1,668 @@
+/* Modern Teacher Panel styles: sidebar + main content inspired by AI chat UIs */
+:root {
+  --radius: 8px;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial;
+}
+
+.teacher-page {
+  min-height: 100vh;
+  background: var(--panel-bg);
+  color: var(--text-dark);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Top banner - minimal */
+.teacher-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 32px;
+  background: linear-gradient(
+    135deg,
+    var(--banner-start, #1a1a1a) 0%,
+    var(--banner-end, #2d2d2d) 100%
+  );
+  color: #ffffff;
+  border-bottom: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+.banner-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.banner-left img {
+  height: 48px;
+  filter: brightness(1.1);
+}
+.banner-center {
+  flex: 1;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  height: 52px;
+  max-width: 400px;
+  margin: 0 auto;
+}
+.banner-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
+.user-info {
+  text-align: right;
+}
+
+.teacher-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+  margin-bottom: 2px;
+}
+
+.teacher-role {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.actions-menu {
+  position: relative;
+}
+
+.actions-menu button.ghost {
+  /* Use theme-aware colors so it doesn't stay white in dark mode */
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  color: var(--text-dark);
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 18px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.actions-menu button.ghost:hover {
+  background: var(--surface);
+  border-color: var(--border);
+  transform: scale(1.05);
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  /* Theme-aware dropdown panel */
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  min-width: 200px;
+  overflow: hidden;
+  z-index: 100;
+}
+
+.menu-item {
+  padding: 12px 16px;
+  color: var(--text-dark);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  border-bottom: 1px solid var(--surface);
+}
+
+.menu-item:last-child {
+  border-bottom: none;
+}
+
+.menu-item:hover {
+  background: var(--surface);
+}
+
+/* Layout: sidebar + main */
+.teacher-layout {
+  display: flex;
+  gap: 0;
+  max-width: none;
+  width: 100%;
+  flex: 1;
+  position: relative;
+  background: var(--surface);
+}
+
+.teacher-sidebar {
+  width: 280px;
+  flex: 0 0 280px;
+  /* minimal sidebar like Copilot/ChatGPT */
+  background: var(--nav-bg);
+  color: var(--text-dark);
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  padding: 20px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  position: sticky;
+  top: 0;
+  overflow-y: auto;
+  z-index: 20;
+  box-shadow: none;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-bottom: none;
+  margin-bottom: 12px;
+}
+.brand img {
+  height: 28px;
+}
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  color: var(--text-dark);
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.15s ease;
+}
+.nav-item:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+.nav-item.active {
+  background: var(--panel-bg);
+  color: var(--text-dark);
+  box-shadow: var(--shadow-sm);
+  font-weight: 500;
+}
+.nav-item .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.teacher-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: var(--panel-bg);
+  border-radius: 0;
+  padding: 48px 64px;
+  box-shadow: none;
+  min-height: calc(100vh - 84px);
+  overflow: auto;
+  max-width: 900px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.small-card {
+  background: transparent;
+  padding: 0;
+}
+.small-card h4 {
+  margin: 0 0 8px 0;
+  color: var(--text-dark);
+}
+.materias-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.materias-list li {
+  padding: 8px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #fef3c7, #fff3b0);
+  color: var(--text-dark);
+  font-weight: 600;
+}
+
+.course-card {
+  /* minimal card style */
+  background: transparent;
+  color: var(--text-dark);
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+  border: none;
+}
+.course-card:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+/* Modal */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  /* backdrop-filter can be expensive on some GPUs / browsers; avoid it for smoother UI */
+  /* backdrop-filter: blur(4px); */
+}
+.modal {
+  background: var(--card-bg);
+  color: var(--text-dark);
+  width: 700px;
+  max-width: 90%;
+  max-height: 85vh;
+  overflow-y: auto;
+  border-radius: 16px;
+  padding: 32px;
+  /* use a lighter shadow and hint the browser about the changing properties to avoid repaints */
+  box-shadow: var(--shadow);
+  will-change: transform, opacity;
+  border: 1px solid var(--border);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.modal h3 {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-dark);
+  margin: 0 0 8px 0;
+  letter-spacing: -0.5px;
+}
+
+.modal-close-btn {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  background: transparent;
+  border: none;
+  font-size: 24px;
+  cursor: pointer;
+  color: var(--text-light);
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.modal-close-btn:hover {
+  background: var(--surface);
+  color: var(--text-dark);
+}
+
+.modal-section {
+  margin-bottom: 24px;
+}
+
+.modal-section:last-child {
+  margin-bottom: 0;
+}
+
+.modal-section strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.modal-section ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.modal-section ul li {
+  padding: 8px 0;
+  padding-left: 20px;
+  position: relative;
+  color: var(--text-dark);
+  font-size: 14px;
+  line-height: 1.6;
+  border-bottom: 1px solid var(--surface);
+}
+
+.modal-section ul li:last-child {
+  border-bottom: none;
+}
+
+.modal-section ul li::before {
+  content: "→";
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  font-weight: bold;
+}
+
+/* Modal grid: main content + right sidebar summary */
+.modal-body {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.modal-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.modal-sidebar {
+  width: 260px;
+  flex: 0 0 260px;
+  border-left: 1px solid var(--surface);
+  padding-left: 16px;
+}
+.grade-card {
+  background: var(--card-bg);
+  color: var(--text-dark);
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  margin-bottom: 12px;
+}
+
+/* AI usage small widget inside grade card */
+.ai-usage {
+  margin-top: 8px;
+}
+.ai-usage-bar-wrapper {
+  height: 8px;
+  background: var(--surface);
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.ai-usage-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #ffd54f, #ffb700);
+  border-radius: 6px;
+  transition: width 300ms ease;
+}
+.grade-value {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--text-dark);
+}
+.grade-sub {
+  font-size: 12px;
+  color: var(--text-light);
+}
+.grade-pass {
+  display: inline-block;
+  padding: 6px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: #10b981; /* green */
+}
+.grade-fail {
+  display: inline-block;
+  padding: 6px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: #ef4444; /* red */
+}
+.criteria-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.criteria-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.criteria-item .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+.criteria-bar {
+  height: 8px;
+  background: var(--accent);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.criteria-bar > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ffd54f, #ffb700);
+  width: 0%;
+}
+
+/* Animations for modal appearance */
+.fade-in {
+  animation: modalFade 220ms ease-out both;
+}
+.scale-in {
+  animation: modalScale 260ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+@keyframes modalFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalScale {
+  from {
+    transform: translateY(-8px) scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+/* Respect user's reduced-motion preference and avoid animations / transitions if requested */
+@media (prefers-reduced-motion: reduce) {
+  .fade-in,
+  .scale-in,
+  .tab-content {
+    animation: none !important;
+    transition: none !important;
+  }
+  .modal-overlay {
+    /* don't use backdrop effects which cause repaints */
+    background: rgba(0, 0, 0, 0.35);
+  }
+  .modal {
+    transform: none !important;
+    will-change: auto !important;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
+  }
+}
+.modal label {
+  font-weight: 700;
+  color: var(--text-dark);
+}
+.modal select,
+.modal input[type="file"] {
+  background: var(--input-bg);
+  color: var(--text-dark);
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.modal .primary {
+  background: var(--nav-bg);
+  color: #fff;
+  border: none;
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+.modal .ghost {
+  background: transparent;
+  border: 1px solid #d1d5db;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+/* Upload progress */
+.upload-progress {
+  height: 10px;
+  background: #eef2f6;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.upload-progress > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ffd54f, #ffb700);
+  width: 0%;
+  transition: width 0.16s linear;
+}
+
+/* Welcome card - minimal and clean */
+.welcome-card {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: none;
+  position: relative;
+  overflow: visible;
+  border: 1px solid var(--border);
+  margin-bottom: 32px;
+}
+
+/* Tabs */
+.tabs-container {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 32px;
+  border-bottom: 2px solid var(--border);
+  padding-bottom: 0;
+}
+
+.tab {
+  padding: 12px 24px;
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: var(--text-light);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  position: relative;
+  bottom: -2px;
+}
+
+.tab:hover {
+  color: var(--text-dark);
+  background: var(--surface);
+}
+
+.tab.active {
+  color: var(--text-dark);
+  border-bottom-color: var(--text-dark);
+  font-weight: 600;
+}
+
+.tab-content {
+  animation: fadeIn 0.3s ease-in;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.welcome-card .welcome-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+}
+.welcome-card h2 {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin: 0 0 8px 0;
+}
+.welcome-card p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-light);
+  max-width: 680px;
+  margin: 0;
+}
+.welcome-card ul {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0 0;
+}
+.welcome-card ul li {
+  padding: 4px 0;
+  color: var(--text-light);
+  font-size: 13px;
+}
+.welcome-card ul li::before {
+  content: "•";
+  color: var(--accent);
+  font-weight: bold;
+  display: inline-block;
+  width: 1em;
+  margin-right: 8px;
+}
+.welcome-card .welcome-logo {
+  display: none; /* remove watermark for cleaner look */
+}
+
+/* Responsive */
+@media (max-width: 980px) {
+  .teacher-layout {
+    flex-direction: column;
+  }
+  .teacher-sidebar {
+    width: 100%;
+    position: relative;
+    top: 0;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .teacher-main {
+    max-width: 100%;
+    padding: 32px 24px;
+  }
+  .banner-right {
+    display: none;
+  }
+}

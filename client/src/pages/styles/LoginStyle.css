@@ -1,88 +1,229 @@
 /* Fondo amarillo */
 .login-container {
-  background-color: #F7B31C;
+  background-color: var(--panel-bg);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   align-items: center;
+  transition: background-color 0.3s ease;
 }
 
-/* Header con logos */
+/* Header con logos - mismo estilo que TeacherPanel banner */
 .login-header {
   width: 100%;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 20px;
+  gap: 24px;
+  padding: 16px 32px;
+  background: linear-gradient(
+    135deg,
+    var(--banner-start) 0%,
+    var(--banner-end) 100%
+  );
+  box-shadow: var(--shadow-sm);
+}
+
+.header-left {
+  flex: 1;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.header-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+}
+
+.header-right {
+  flex: 1;
 }
 
 .logo-duoc {
-  height: 40px;
+  height: 48px;
+  filter: brightness(1.1);
 }
 
 .logo-coevia {
-  height: 40px;
+  height: 52px;
+  max-width: 400px;
+}
+
+/* Contenedor del formulario */
+.login-content {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
 }
 
 /* Caja blanca */
 .login-box {
-  background: white;
-  padding: 30px;
-  border-radius: 10px;
-  width: 400px;
-  margin-top: 20px;
+  background: var(--card-bg);
+  padding: 48px 40px;
+  border-radius: 16px;
+  width: 100%;
+  max-width: 440px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 
 .login-box h2 {
-  margin-bottom: 10px;
+  margin-bottom: 32px;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-dark);
+  text-align: center;
+  letter-spacing: -0.5px;
 }
 
 .login-box a {
-  color: #0077cc;
+  color: var(--accent);
   text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.login-box a:hover {
+  color: var(--text-dark);
+  text-decoration: underline;
 }
 
 /* Selector de perfil */
 .perfil-selector {
-  margin: 20px 0;
+  margin: 0 0 28px 0;
+}
+
+.perfil-selector label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.perfil-buttons {
+  display: flex;
+  gap: 8px;
 }
 
 .perfil-buttons button {
-  margin: 0 5px;
-  padding: 5px 15px;
-  border-radius: 20px;
-  border: none;
-  background: #ddd;
+  flex: 1;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text-light);
   cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.perfil-buttons button:hover {
+  border-color: var(--accent);
+  background: var(--surface);
 }
 
 .perfil-buttons button.active {
-  background: #002244;
-  color: white;
+  background: var(--accent);
+  color: #1f1f1f;
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px rgba(255, 183, 0, 0.25);
 }
 
 /* Inputs */
+.form-group {
+  margin-bottom: 20px;
+}
+
 .form-group input {
   width: 100%;
-  margin-bottom: 15px;
-  padding: 10px;
-  border: none;
-  border-bottom: 2px solid #333;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 14px;
   outline: none;
+  background: var(--input-bg);
+  color: var(--text-dark);
+  transition: all 0.2s ease;
+}
+
+.form-group input:hover {
+  border-color: var(--text-light);
+}
+
+.form-group input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 183, 0, 0.1);
+}
+
+.form-group input::placeholder {
+  color: var(--text-light);
+  opacity: 0.6;
 }
 
 /* Olvidé mi contraseña */
 .forgot {
-  font-size: 0.9rem;
-  margin-bottom: 15px;
+  font-size: 14px;
+  margin-bottom: 24px;
+  text-align: center;
 }
 
 /* Botón ingresar */
 .login-btn {
   width: 100%;
-  padding: 12px;
-  background: #002244;
-  color: white;
+  padding: 12px 24px;
+  background: var(--text-dark);
+  color: var(--panel-bg);
   border: none;
-  border-radius: 20px;
+  border-radius: 8px;
   cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.login-btn:hover {
+  opacity: 0.85;
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.login-btn:active {
+  transform: translateY(0);
+}
+
+.register-btn {
+  width: 100%;
+  padding: 12px 24px;
+  background: transparent;
+  color: var(--text-dark);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.register-btn:hover {
+  background: var(--surface);
+  border-color: var(--text-dark);
+}
+
+.error {
+  background: var(--error-bg);
+  border: 1px solid var(--error-border);
+  border-radius: 8px;
+  color: var(--error-text);
+  padding: 12px 16px;
+  font-size: 13px;
+  margin-bottom: 16px;
+  font-weight: 500;
 }
