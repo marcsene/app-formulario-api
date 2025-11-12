@@ -22,8 +22,12 @@ const courseSchema = new mongoose.Schema(
     materials: [
       {
         unit: String,
+        // Nombre legible de la evaluación (ej: "Evaluación Diagnóstica", "Proyecto Final - Parte 1")
+        evaluationName: { type: String },
         evaluation: String, // relative path to evaluation file
         rubric: String, // relative path to rubric file
+        // Índice del material del cual se reutiliza la rúbrica (si aplica)
+        rubricReusedFrom: { type: Number },
         // Código de sección a la que pertenece este material (ej: "001-D").
         // Permite separar historial y contenido por sección.
         sectionCode: { type: String },

@@ -359,6 +359,68 @@ app.get("/api/courses/suggest", async (req, res) => {
   }
 });
 
+// Suggest previous evaluation names for a course (based on materials' evaluationName or unit)
+// GET /api/courses/:id/evaluations/suggest?q=<query>
+app.get(
+  "/api/courses/:id/evaluations/suggest",
+  authenticate,
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course) return res.status(404).json([]);
+
+      // Only teachers of the course or admins can query suggestions
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json([]);
+
+      const q = String(req.query.q || "")
+        .trim()
+        .toLowerCase();
+      const minLen = 2;
+
+      const map = new Map(); // name -> {count, last}
+      const mats = Array.isArray(course.materials) ? course.materials : [];
+      for (const m of mats) {
+        const raw = (m.evaluationName || m.unit || "").trim();
+        if (!raw) continue;
+        const name = raw.replace(/\s+/g, " ");
+        const key = name.toLowerCase();
+        const created = m.publishedAt || m.createdAt || new Date(0);
+        if (!map.has(key))
+          map.set(key, { name, count: 0, last: new Date(created).getTime() });
+        const obj = map.get(key);
+        obj.count += 1;
+        obj.last = Math.max(obj.last, new Date(created).getTime());
+      }
+
+      let entries = Array.from(map.values());
+      if (q && q.length >= 1) {
+        entries = entries.filter((e) => e.name.toLowerCase().includes(q));
+      }
+      // Sort by frequency desc, then recency desc, then alphabetical
+      entries.sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        if (b.last !== a.last) return b.last - a.last;
+        return a.name.localeCompare(b.name);
+      });
+      // If no query, return most recent first by default
+      if (!q)
+        entries.sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
+
+      const limit = 10;
+      const out = entries.slice(0, limit).map((e) => e.name);
+      return res.json(out);
+    } catch (err) {
+      console.error("eval name suggest error", err);
+      return res.status(500).json([]);
+    }
+  }
+);
+
 // --- Multer file upload config ---
 const uploadsDir = path.resolve(__dirname, "uploads");
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
@@ -403,6 +465,7 @@ app.post(
       const courseId = req.params.id;
       const userId = req.user.id;
       const { unit } = req.body;
+      const evaluationName = String(req.body.evaluationName || "").trim();
 
       const course = await Course.findById(courseId);
       if (!course)
@@ -450,10 +513,42 @@ app.post(
         }
         sectionCode = rawSection;
       }
+      // Try rubric reuse when no rubric file is provided but evaluationName exists
+      let rubricPath = rubFile ? path.basename(rubFile.path) : null;
+      let rubricReusedFrom = undefined;
+      if (!rubricPath && evaluationName) {
+        const matsWithIndex = Array.isArray(course.materials)
+          ? course.materials.map((m, i) => ({ m, i }))
+          : [];
+        const matches = matsWithIndex
+          .filter(
+            ({ m }) =>
+              String(m.evaluationName || "")
+                .trim()
+                .toLowerCase() === evaluationName.toLowerCase().trim()
+          )
+          .filter(({ m }) =>
+            sectionCode ? m.sectionCode === sectionCode : true
+          )
+          .filter(({ m }) => !!m.rubric);
+        if (matches.length > 0) {
+          // pick most recent by createdAt
+          matches.sort(
+            (a, b) =>
+              new Date(b.m.createdAt || 0).getTime() -
+              new Date(a.m.createdAt || 0).getTime()
+          );
+          rubricPath = matches[0].m.rubric;
+          rubricReusedFrom = matches[0].i;
+        }
+      }
+
       const material = {
         unit: unit || "General",
+        evaluationName: evaluationName || null,
         evaluation: evalFile ? path.basename(evalFile.path) : null,
-        rubric: rubFile ? path.basename(rubFile.path) : null,
+        rubric: rubricPath,
+        rubricReusedFrom,
         sectionCode: sectionCode || null,
         uploadedBy: userId,
         createdAt: new Date(),
@@ -488,10 +583,13 @@ app.use("/uploads", express.static(uploadsDir));
 // Return materials for a course with public URLs
 app.get("/api/courses/:id/materials", async (req, res) => {
   try {
-    const course = await Course.findById(req.params.id).populate(
-      "materials.uploadedBy",
-      "nombre apellido correo"
-    );
+    const course = await Course.findById(req.params.id).populate([
+      { path: "materials.uploadedBy", select: "nombre apellido correo" },
+      {
+        path: "materials.publishedToStudents",
+        select: "nombre apellido correo",
+      },
+    ]);
     if (!course)
       return res.status(404).json({ message: "Curso no encontrado" });
     const host = req.protocol + "://" + req.get("host");
@@ -508,15 +606,20 @@ app.get("/api/courses/:id/materials", async (req, res) => {
       }
     }
 
-    let mats = Array.isArray(course.materials) ? course.materials.slice() : [];
+    // Build array preserving original index to reference materials accurately in other endpoints
+    let matsWithIndex = Array.isArray(course.materials)
+      ? course.materials.map((m, i) => ({ m, i }))
+      : [];
     // Optional filter by section via query ?section=001-D
     const qSection = String(req.query.section || "").trim();
     if (qSection) {
-      mats = mats.filter((m) => String(m.sectionCode || "") === qSection);
+      matsWithIndex = matsWithIndex.filter(
+        ({ m }) => String(m.sectionCode || "") === qSection
+      );
     }
     if (reqUser && reqUser.perfil === "Docente") {
       const uid = String(reqUser.id);
-      mats = mats.filter((m) => {
+      matsWithIndex = matsWithIndex.filter(({ m }) => {
         const uploaderId = m.uploadedBy
           ? String(m.uploadedBy._id || m.uploadedBy)
           : null;
@@ -525,10 +628,14 @@ app.get("/api/courses/:id/materials", async (req, res) => {
       });
     }
 
-    const items = mats.map((m) => ({
+    const items = matsWithIndex.map(({ m, i }) => ({
+      index: i, // original index in course.materials
       unit: m.unit,
+      evaluationName: m.evaluationName || null,
       evaluationUrl: m.evaluation ? host + "/uploads/" + m.evaluation : null,
       rubricUrl: m.rubric ? host + "/uploads/" + m.rubric : null,
+      rubricReusedFrom:
+        m.rubricReusedFrom !== undefined ? m.rubricReusedFrom : null,
       sectionCode: m.sectionCode || null,
       uploadedBy: m.uploadedBy,
       createdAt: m.createdAt,
@@ -1212,9 +1319,24 @@ app.post(
       const evalFile = material.evaluation
         ? path.resolve(uploadsDir, material.evaluation)
         : null;
-      const rubFile = material.rubric
+      // Support rubric reuse: if this material has no rubric but references another
+      let rubFile = material.rubric
         ? path.resolve(uploadsDir, material.rubric)
         : null;
+      let reusedSource = null;
+      if (!rubFile && material.rubricReusedFrom !== undefined) {
+        const srcIdx = material.rubricReusedFrom;
+        if (
+          Array.isArray(course.materials) &&
+          srcIdx >= 0 &&
+          srcIdx < course.materials.length
+        ) {
+          reusedSource = course.materials[srcIdx];
+          if (reusedSource && reusedSource.rubric) {
+            rubFile = path.resolve(uploadsDir, reusedSource.rubric);
+          }
+        }
+      }
 
       async function extractText(filePath) {
         if (!filePath || !fs.existsSync(filePath)) return "";
@@ -1280,19 +1402,52 @@ app.post(
           : null;
 
       // Prefer approved rubric; if not available, fall back to last parsed rubric
-      const approvedRubric =
-        material &&
-        material.aiResult &&
-        material.aiResult.rubricApproved &&
-        (material.aiResult.rubricApproved.rubric ||
-          material.aiResult.rubricApproved);
-      const parsedRubric =
-        material &&
-        material.aiResult &&
-        material.aiResult.rubricParsed &&
-        material.aiResult.rubricParsed.parsed
-          ? material.aiResult.rubricParsed.parsed
-          : null;
+      // If rubric reused, prefer approved/parsed from source material
+      const approvedRubric = (function () {
+        if (
+          material &&
+          material.aiResult &&
+          material.aiResult.rubricApproved &&
+          (material.aiResult.rubricApproved.rubric ||
+            material.aiResult.rubricApproved)
+        )
+          return (
+            material.aiResult.rubricApproved.rubric ||
+            material.aiResult.rubricApproved
+          );
+        if (
+          !material.rubric &&
+          material.rubricReusedFrom !== undefined &&
+          reusedSource &&
+          reusedSource.aiResult &&
+          reusedSource.aiResult.rubricApproved
+        ) {
+          return (
+            reusedSource.aiResult.rubricApproved.rubric ||
+            reusedSource.aiResult.rubricApproved
+          );
+        }
+        return null;
+      })();
+      const parsedRubric = (function () {
+        if (
+          material &&
+          material.aiResult &&
+          material.aiResult.rubricParsed &&
+          material.aiResult.rubricParsed.parsed
+        )
+          return material.aiResult.rubricParsed.parsed;
+        if (
+          !material.rubric &&
+          material.rubricReusedFrom !== undefined &&
+          reusedSource &&
+          reusedSource.aiResult &&
+          reusedSource.aiResult.rubricParsed &&
+          reusedSource.aiResult.rubricParsed.parsed
+        )
+          return reusedSource.aiResult.rubricParsed.parsed;
+        return null;
+      })();
 
       const promptText =
         `Actuarás como mi asistente docente evaluador. Tu único objetivo es analizar los materiales de un estudiante que te proporcionaré y evaluarlos estrictamente contra los criterios de la rúbrica que te detallo a continuación.\n\n` +
@@ -2332,6 +2487,47 @@ app.patch(
   }
 );
 
+// Rename evaluation: PATCH /api/courses/:id/materials/:index/name
+// Body: { evaluationName: string }
+app.patch(
+  "/api/courses/:id/materials/:index/name",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+      const idx = parseInt(req.params.index, 10);
+      if (
+        Number.isNaN(idx) ||
+        !Array.isArray(course.materials) ||
+        idx < 0 ||
+        idx >= course.materials.length
+      )
+        return res.status(400).json({ message: "Índice de material inválido" });
+
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+
+      const name = String(req.body.evaluationName || "").trim();
+      if (!name)
+        return res.status(400).json({ message: "evaluationName requerido" });
+
+      course.materials[idx].evaluationName = name;
+      await course.save();
+      return res.json({ ok: true, evaluationName: name });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
 // Debug endpoint: Get all users with their profiles (TEMPORARY - REMOVE IN PRODUCTION)
 app.get("/api/users/all", authenticate, async (req, res) => {
   try {
@@ -2489,4 +2685,335 @@ app.delete(
 );
 
 const PORT = process.env.PORT || 4000;
+// --- Analytics endpoints ---
+// Nota: Se asume que cada material representa una entrega evaluada individual.
+// Para agrupar múltiples materiales que pertenecen a la misma evaluación se usa el campo `unit`.
+// Si no existe `unit`, se agrupa por índice.
+try {
+  const {
+    computeFinalScore,
+    buildDistribution,
+    aggregateCriteria,
+    groupMaterialsByUnit,
+  } = require("./analytics/helpers");
+
+  // GET /api/courses/:id/materials/:index/analytics
+  // Devuelve estadísticas de una evaluación agrupando por `unit` del material indicado (o solo ese material si no hay otros).
+  app.get(
+    "/api/courses/:id/materials/:index/analytics",
+    authenticate,
+    async (req, res) => {
+      try {
+        const course = await Course.findById(req.params.id);
+        if (!course)
+          return res.status(404).json({ message: "Curso no encontrado" });
+
+        // populate uploader info so we can show student names in cohort submissions
+        try {
+          await course.populate(
+            "materials.uploadedBy",
+            "nombre apellido correo"
+          );
+        } catch (e) {
+          // non-fatal
+        }
+        const idx = parseInt(req.params.index, 10);
+        if (
+          Number.isNaN(idx) ||
+          !Array.isArray(course.materials) ||
+          idx < 0 ||
+          idx >= course.materials.length
+        )
+          return res
+            .status(400)
+            .json({ message: "Índice de material inválido" });
+
+        // Autorización: docente del curso o admin
+        const userId = req.user && req.user.id;
+        const isTeacher = (course.teachers || []).some(
+          (t) => String(t) === String(userId)
+        );
+        if (!isTeacher && req.user.perfil !== "Administrador")
+          return res.status(403).json({ message: "No autorizado" });
+
+        const target = course.materials[idx];
+        const unitKey = target.unit ? String(target.unit).trim() : null;
+
+        // Seleccionar materiales que comparten la misma unidad (published opcional)
+        let related = (course.materials || []).filter((m) => {
+          const sameUnit = unitKey
+            ? String(m.unit || "").trim() === unitKey
+            : false;
+          return sameUnit;
+        });
+        // Si no hay unidad o sólo se encontró el target, analizar únicamente ese material
+        if (!unitKey || related.length === 0) {
+          related = [target];
+        }
+
+        // Filtrar materiales con nota (AI o override)
+        const withScores = related.filter((m) => computeFinalScore(m) !== null);
+        const scores = withScores.map((m) => computeFinalScore(m));
+
+        const count = scores.length;
+        const average =
+          count > 0
+            ? Math.round((scores.reduce((a, b) => a + b, 0) / count) * 10) / 10
+            : null;
+        const min = count > 0 ? Math.min(...scores) : null;
+        const max = count > 0 ? Math.max(...scores) : null;
+        const distribution = buildDistribution(scores);
+        const criteriaStats = aggregateCriteria(withScores);
+
+        return res.json({
+          evaluationId: idx,
+          materialMeta: {
+            unit: target.unit || null,
+            sectionCode: target.sectionCode || null,
+            published: target.status === "published",
+            evaluationName: target.evaluationName || null,
+          },
+          // Nota: `relatedCount` muestra cuántos materiales comparten unidad
+          relatedCount: related.length,
+          stats: { count, average, min, max, distribution },
+          criteria: criteriaStats,
+          assumptions: {
+            grouping: unitKey ? "unit" : "single_material",
+            note: unitKey
+              ? "Se agrupan materiales por unidad para calcular estadísticas."
+              : "Sin unidad; estadísticas calculadas sólo sobre este material.",
+          },
+        });
+      } catch (err) {
+        console.error("Analytics evaluation error", err);
+        return res.status(500).json({ message: "Error interno" });
+      }
+    }
+  );
+
+  // GET /api/courses/:id/analytics/by-evaluation?name=&section=
+  // Agrupa todos los materiales que comparten el mismo evaluationName (y sección opcional)
+  app.get(
+    "/api/courses/:id/analytics/by-evaluation",
+    authenticate,
+    async (req, res) => {
+      try {
+        // Populate uploadedBy and publishedToStudents so we can surface names in submissions
+        const course = await Course.findById(req.params.id).populate([
+          { path: "materials.uploadedBy", select: "nombre apellido" },
+          { path: "materials.publishedToStudents", select: "nombre apellido" },
+        ]);
+        if (!course)
+          return res.status(404).json({ message: "Curso no encontrado" });
+
+        // Autorización
+        const userId = req.user && req.user.id;
+        const isTeacher = (course.teachers || []).some(
+          (t) => String(t) === String(userId)
+        );
+        if (!isTeacher && req.user.perfil !== "Administrador")
+          return res.status(403).json({ message: "No autorizado" });
+
+        const rawName = String(req.query.name || "").trim();
+        if (!rawName)
+          return res
+            .status(400)
+            .json({ message: "Parámetro 'name' (evaluationName) requerido" });
+        const section = String(req.query.section || "").trim();
+
+        const nameLower = rawName.toLowerCase();
+        const matsWithIndex = Array.isArray(course.materials)
+          ? course.materials.map((m, i) => ({ m, i }))
+          : [];
+        let related = matsWithIndex.filter(
+          ({ m }) =>
+            String(m.evaluationName || "")
+              .trim()
+              .toLowerCase() === nameLower
+        );
+        if (section) {
+          related = related.filter(
+            ({ m }) => String(m.sectionCode || "") === section
+          );
+        }
+
+        const withScores = related
+          .map(({ m, i }) => ({ m, i, score: computeFinalScore(m) }))
+          .filter((o) => o.score !== null);
+        const scores = withScores.map((o) => o.score);
+        const count = scores.length;
+        const average =
+          count > 0
+            ? Math.round((scores.reduce((a, b) => a + b, 0) / count) * 10) / 10
+            : null;
+        const min = count > 0 ? Math.min(...scores) : null;
+        const max = count > 0 ? Math.max(...scores) : null;
+        const distribution = buildDistribution(scores);
+        const criteriaStats = aggregateCriteria(withScores.map((o) => o.m));
+
+        const submissions = withScores.map((o) => {
+          // Uploader name
+          let uploaderName = null;
+          const u = o.m.uploadedBy;
+          if (u && typeof u === "object") {
+            uploaderName =
+              `${u.nombre || ""} ${u.apellido || ""}`.trim() || null;
+          } else if (u) {
+            uploaderName = String(u);
+          }
+
+          // Published student list (group submissions or targeted publication)
+          let students = [];
+          if (Array.isArray(o.m.publishedToStudents)) {
+            students = o.m.publishedToStudents.map((stu) => {
+              if (stu && typeof stu === "object") {
+                const full = `${stu.nombre || ""} ${stu.apellido || ""}`.trim();
+                return {
+                  id: stu._id,
+                  nombre: stu.nombre || null,
+                  apellido: stu.apellido || null,
+                  fullName: full || null,
+                };
+              }
+              return {
+                id: stu,
+                nombre: null,
+                apellido: null,
+                fullName: String(stu),
+              };
+            });
+          }
+
+          return {
+            index: o.i,
+            createdAt: o.m.createdAt || null,
+            published: o.m.status === "published",
+            publishedAt: o.m.publishedAt || null,
+            finalScore: o.score,
+            sectionCode: o.m.sectionCode || null,
+            rubricReusedFrom:
+              o.m.rubricReusedFrom !== undefined ? o.m.rubricReusedFrom : null,
+            uploaderName,
+            students,
+          };
+        });
+
+        return res.json({
+          courseId: req.params.id,
+          evaluationName: rawName,
+          sectionCode: section || null,
+          stats: { count, average, min, max, distribution },
+          criteria: criteriaStats,
+          submissions,
+          assumptions: {
+            grouping: "evaluationName",
+            note: "Se agrupan materiales por evaluationName (y sección si se indica). Se incluyen entregas con nota (IA u override).",
+          },
+        });
+      } catch (err) {
+        console.error("Analytics by-evaluation error", err);
+        return res.status(500).json({ message: "Error interno" });
+      }
+    }
+  );
+
+  // GET /api/courses/:id/analytics/progress
+  // Devuelve promedio por evaluación (agrupada por unit) y tendencia general
+  app.get(
+    "/api/courses/:id/analytics/progress",
+    authenticate,
+    async (req, res) => {
+      try {
+        const course = await Course.findById(req.params.id);
+        if (!course)
+          return res.status(404).json({ message: "Curso no encontrado" });
+
+        // Autorización
+        const userId = req.user && req.user.id;
+        const isTeacher = (course.teachers || []).some(
+          (t) => String(t) === String(userId)
+        );
+        if (!isTeacher && req.user.perfil !== "Administrador")
+          return res.status(403).json({ message: "No autorizado" });
+
+        const materials = (course.materials || []).filter(
+          (m) => m.status === "published"
+        );
+        const grouped = groupMaterialsByUnit(materials);
+        const evaluations = [];
+        let allScores = [];
+        let orderIndex = 0;
+
+        for (const [key, arr] of grouped.entries()) {
+          // arr: [{ material, index }]
+          const valid = arr
+            .map((o) => ({
+              material: o.material,
+              score: computeFinalScore(o.material),
+              index: o.index,
+            }))
+            .filter((o) => o.score !== null);
+          if (valid.length === 0) continue;
+          const avg = valid.reduce((sum, o) => sum + o.score, 0) / valid.length;
+          const avgRounded = Math.round(avg * 10) / 10;
+          allScores.push(...valid.map((v) => v.score));
+          // Buscar fecha: publishedAt más reciente
+          const dates = valid
+            .map((v) => v.material.publishedAt)
+            .filter(Boolean);
+          const publishedAt =
+            dates.length > 0
+              ? new Date(Math.min(...dates.map((d) => new Date(d).getTime())))
+              : null;
+          evaluations.push({
+            key,
+            unit: valid[0].material.unit || null,
+            index: valid[0].index, // primer índice observado (referencial)
+            publishedAt,
+            averageScore: avgRounded,
+            studentCount: valid.length,
+            evaluationName: valid[0].material.evaluationName || null,
+          });
+          orderIndex++;
+        }
+
+        // Ordenar por fecha de publicación si disponible, si no por index
+        evaluations.sort((a, b) => {
+          if (a.publishedAt && b.publishedAt) {
+            return new Date(a.publishedAt) - new Date(b.publishedAt);
+          }
+          return a.index - b.index;
+        });
+
+        const overallAverage =
+          allScores.length > 0
+            ? Math.round(
+                (allScores.reduce((s, v) => s + v, 0) / allScores.length) * 10
+              ) / 10
+            : null;
+        const trend = evaluations.map((e, i) => ({
+          index: i,
+          score: e.averageScore,
+        }));
+
+        return res.json({
+          courseId: req.params.id,
+          evaluations,
+          overallAverage,
+          trend,
+          assumptions: {
+            grouping: "unit",
+            note: "Se utiliza 'unit' para agrupar materiales publicados y calcular progreso del curso.",
+          },
+        });
+      } catch (err) {
+        console.error("Analytics progress error", err);
+        return res.status(500).json({ message: "Error interno" });
+      }
+    }
+  );
+} catch (e) {
+  console.error("Analytics helpers not loaded", e && (e.message || e));
+}
+
 app.listen(PORT, () => console.log(`Server listening on ${PORT}`));

@@ -28,6 +28,9 @@ body {
   --error-text: #dc2626;
   --success-bg: #f0fdf4;
   --success-text: #10b981;
+  --info-bg: #eff6ff;
+  --info-border: #93c5fd;
+  --info-text: #1e40af;
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
@@ -51,6 +54,9 @@ body.theme-dark {
   --error-text: #ff6b6b;
   --success-bg: #152a1f;
   --success-text: #4ade80;
+  --info-bg: #1a2332;
+  --info-border: #2d4a70;
+  --info-text: #60a5fa;
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
@@ -73,6 +79,9 @@ body.theme-light {
   --error-text: #dc2626;
   --success-bg: #f0fdf4;
   --success-text: #10b981;
+  --info-bg: #eff6ff;
+  --info-border: #93c5fd;
+  --info-text: #1e40af;
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
 }

@@ -1,4 +1,20 @@
+import type {
+  DistributionBucket,
+  CriterionStat,
+} from "../services/analyticsApi";
+import CourseProgressPanel from "../components/analytics/CourseProgressPanel";
+import ScoreDistributionChart from "../components/analytics/ScoreDistributionChart";
+import StudentScoresChart from "../components/analytics/StudentScoresChart";
+import CohortSummaryPanel from "../components/analytics/CohortSummaryPanel";
+import CriteriaAveragesTable from "../components/analytics/CriteriaAveragesTable";
+import IndividualStudentAnalysis from "../components/analytics/IndividualStudentAnalysis";
 import { useEffect, useState, useMemo, memo } from "react";
+import {
+  getCourseProgress,
+  getCohortAnalytics,
+  type CourseProgress,
+  type CohortAnalytics,
+} from "../services/analyticsApi";
 import "../pages/styles/RegisterStyle.css";
 import "../pages/styles/TeacherPanel.css";
 import "../pages/styles/TeacherPanelForm.css";
@@ -110,6 +126,12 @@ export default function TeacherPanel() {
 
   // Upload form state
   const [unit, setUnit] = useState("Unidad 1");
+  const [evaluationName, setEvaluationName] = useState<string>("");
+  // Autocomplete state for evaluation names
+  const [evalNameQuery, setEvalNameQuery] = useState("");
+  const [evalNameSuggestions, setEvalNameSuggestions] = useState<string[]>([]);
+  const [showEvalNameDropdown, setShowEvalNameDropdown] = useState(false);
+  const [fetchingEvalNames, setFetchingEvalNames] = useState(false);
   const [evaluationFile, setEvaluationFile] = useState<File | null>(null);
   const [rubricFile, setRubricFile] = useState<File | null>(null);
   const [aiPrompt, setAiPrompt] = useState<string>("");
@@ -241,6 +263,9 @@ export default function TeacherPanel() {
   // Helper function to reset the upload form completely
   const resetUploadForm = () => {
     setUnit("Unidad 1");
+    setEvaluationName("");
+    setEvalNameQuery("");
+    setEvalNameSuggestions([]);
     setEvaluationFile(null);
     setRubricFile(null);
     setAiPrompt("");
@@ -259,7 +284,46 @@ export default function TeacherPanel() {
       );
       if (!res.ok) return [];
       const data = await res.json();
-      setMaterials(data || []);
+      // Helper to build display name with students (only if published)
+      const buildDisplayName = (m: any) => {
+        const base =
+          m.evaluationName || m.unit || `Evaluación #${(m.index ?? 0) + 1}`;
+        if (m.status !== "published") return base;
+        const students = Array.isArray(m.publishedToStudents)
+          ? m.publishedToStudents
+          : [];
+        if (!students.length) return base; // no appended names if none targeted
+        // Build list of full names
+        const names = students
+          .map((s: any) => {
+            if (!s) return null;
+            if (typeof s === "object") {
+              const full = `${s.nombre || ""} ${s.apellido || ""}`.trim();
+              return full || null;
+            }
+            return null;
+          })
+          .filter(Boolean) as string[];
+        if (!names.length) return base;
+        if (names.length === 1) return `${base} — ${names[0]}`;
+        // If many, show first + count remainder
+        return `${base} — ${names[0]} +${names.length - 1}`;
+      };
+
+      // Normalize materials adding fallback evaluationName if missing and displayEvaluationName for UI
+      const enriched = (data || []).map((m: any) => {
+        const evalName =
+          m.evaluationName || m.unit || `Evaluación #${(m.index ?? 0) + 1}`;
+        return {
+          ...m,
+          evaluationName: evalName,
+          displayEvaluationName: buildDisplayName({
+            ...m,
+            evaluationName: evalName,
+          }),
+        };
+      });
+      setMaterials(enriched);
       return data || [];
     } catch (err) {
       console.error(err);
@@ -267,6 +331,44 @@ export default function TeacherPanel() {
       return [];
     }
   }
+
+  // Debounced fetch of evaluation name suggestions
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      if (!selectedCourse) return;
+      const q = evalNameQuery.trim();
+      if (q.length < 2) {
+        setEvalNameSuggestions([]);
+        return;
+      }
+      setFetchingEvalNames(true);
+      try {
+        const token = localStorage.getItem("token") || "";
+        const res = await fetch(
+          `http://localhost:4000/api/courses/${
+            selectedCourse._id
+          }/evaluations/suggest?q=${encodeURIComponent(q)}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (!res.ok) {
+          setEvalNameSuggestions([]);
+          return;
+        }
+        const list = await res.json();
+        if (active) setEvalNameSuggestions(list || []);
+      } catch (e) {
+        if (active) setEvalNameSuggestions([]);
+      } finally {
+        if (active) setFetchingEvalNames(false);
+      }
+    };
+    const handle = setTimeout(run, 250); // debounce 250ms
+    return () => {
+      active = false;
+      clearTimeout(handle);
+    };
+  }, [evalNameQuery, selectedCourse]);
 
   // Helper: find the material index on server by matching uploaded filenames or createdAt
   async function findMaterialIndexOnServer(material: any) {
@@ -876,6 +978,8 @@ export default function TeacherPanel() {
       const token = localStorage.getItem("token");
       const formData = new FormData();
       formData.append("unit", unit);
+      if (evaluationName.trim())
+        formData.append("evaluationName", evaluationName.trim());
       formData.append("evaluation", evaluationFile);
       formData.append("rubric", rubricFile);
       if (aiPrompt.trim()) formData.append("aiPrompt", aiPrompt.trim());
@@ -982,9 +1086,71 @@ export default function TeacherPanel() {
   };
 
   const [materials, setMaterials] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<"upload" | "history" | "students">(
-    "upload"
+  const [activeTab, setActiveTab] = useState<
+    "upload" | "history" | "students" | "analytics"
+  >("upload");
+
+  // --- Analytics state ---
+  const [progressData, setProgressData] = useState<CourseProgress | null>(null);
+  const [cohortData, setCohortData] = useState<CohortAnalytics | null>(null);
+  const [progressLoading, setProgressLoading] = useState(false);
+  // Deprecated unit filter (replaced by explicit evaluation selector)
+  const [selectedEvalIndex, setSelectedEvalIndex] = useState<number | null>(
+    null
   );
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+
+  // Cohort analytics controls
+  const [analyticsEvalName, setAnalyticsEvalName] = useState<string>("");
+  const [analyticsSection, setAnalyticsSection] = useState<string>("");
+  const [availableEvalNames, setAvailableEvalNames] = useState<string[]>([]);
+  const [cohortLoading, setCohortLoading] = useState(false);
+
+  // Fetch course progress analytics
+  async function fetchCourseProgress() {
+    if (!selectedCourse) return;
+    try {
+      setProgressLoading(true);
+      setAnalyticsError(null);
+      const token = localStorage.getItem("token") || "";
+      const data = await getCourseProgress(selectedCourse._id, token);
+      setProgressData(data);
+    } catch (err: any) {
+      setAnalyticsError(err?.message || "Error al cargar progreso del curso");
+    } finally {
+      setProgressLoading(false);
+    }
+  }
+
+  // Auto-refresh progress when course changes while on analytics tab
+  useEffect(() => {
+    if (activeTab === "analytics" && selectedCourse) {
+      void fetchCourseProgress();
+    }
+    // Reset evaluation data when course changes
+    setCohortData(null);
+    setAnalyticsEvalName("");
+    setAnalyticsSection("");
+    // Load evaluation name suggestions for cohort analytics
+    (async () => {
+      try {
+        if (!selectedCourse) return;
+        const token = localStorage.getItem("token") || "";
+        const res = await fetch(
+          `http://localhost:4000/api/courses/${selectedCourse._id}/evaluations/suggest`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (res.ok) {
+          const list = await res.json();
+          setAvailableEvalNames(Array.isArray(list) ? list : []);
+        } else {
+          setAvailableEvalNames([]);
+        }
+      } catch {
+        setAvailableEvalNames([]);
+      }
+    })();
+  }, [selectedCourse]);
 
   // Student management state
   const [searchQuery, setSearchQuery] = useState("");
@@ -1464,6 +1630,18 @@ export default function TeacherPanel() {
                 >
                   Gestionar Estudiantes ({selectedCourse.students?.length || 0})
                 </button>
+                <button
+                  className={`tab ${activeTab === "analytics" ? "active" : ""}`}
+                  onClick={() => {
+                    setActiveTab("analytics");
+                    // Lazy load analytics when first entering tab
+                    if (selectedCourse && !progressData && !progressLoading) {
+                      void fetchCourseProgress();
+                    }
+                  }}
+                >
+                  Analíticas
+                </button>
               </div>
 
               {/* Tab content: Upload */}
@@ -1487,6 +1665,97 @@ export default function TeacherPanel() {
 
                   {/* Upload form */}
                   <div className="upload-form-section">
+                    <div className="form-group">
+                      <label>
+                        Nombre de la evaluación (visible en historial y
+                        analíticas)
+                      </label>
+                      <div style={{ position: "relative" }}>
+                        <input
+                          type="text"
+                          value={evaluationName}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setEvaluationName(v);
+                            setEvalNameQuery(v);
+                            setShowEvalNameDropdown(true);
+                          }}
+                          onFocus={() => {
+                            if (evaluationName.trim().length >= 2)
+                              setShowEvalNameDropdown(true);
+                          }}
+                          onBlur={() => {
+                            // small delay to allow click selection
+                            setTimeout(
+                              () => setShowEvalNameDropdown(false),
+                              150
+                            );
+                          }}
+                          placeholder="Ej: Evaluación Diagnóstica, Proyecto Final - Parte 1"
+                        />
+                        {showEvalNameDropdown &&
+                          evalNameSuggestions.length > 0 && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                top: "100%",
+                                left: 0,
+                                right: 0,
+                                background: "#fff",
+                                border: "1px solid var(--border)",
+                                borderRadius: 6,
+                                zIndex: 20,
+                                maxHeight: 220,
+                                overflowY: "auto",
+                                boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
+                              }}
+                            >
+                              {evalNameSuggestions.map((s) => (
+                                <div
+                                  key={s}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setEvaluationName(s);
+                                    setEvalNameQuery(s);
+                                    setShowEvalNameDropdown(false);
+                                  }}
+                                  style={{
+                                    padding: "8px 12px",
+                                    cursor: "pointer",
+                                    fontSize: 13,
+                                    borderBottom: "1px solid var(--border)",
+                                    background:
+                                      s === evaluationName
+                                        ? "var(--surface)"
+                                        : "transparent",
+                                  }}
+                                >
+                                  {s}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        {showEvalNameDropdown && fetchingEvalNames && (
+                          <div
+                            style={{
+                              position: "absolute",
+                              top: "100%",
+                              left: 0,
+                              right: 0,
+                              background: "#fff",
+                              border: "1px solid var(--border)",
+                              borderRadius: 6,
+                              zIndex: 20,
+                              padding: 8,
+                              fontSize: 12,
+                              color: "var(--text-light)",
+                            }}
+                          >
+                            Buscando...
+                          </div>
+                        )}
+                      </div>
+                    </div>
                     <div className="form-group">
                       <label>Unidad</label>
                       <select
@@ -1644,6 +1913,15 @@ export default function TeacherPanel() {
                                                 >
                                                   Rúbrica
                                                 </a>
+                                              )}
+                                              {m.evaluationName && (
+                                                <span
+                                                  className="history-item-eval-name"
+                                                  style={{ fontWeight: 600 }}
+                                                >
+                                                  {m.displayEvaluationName ||
+                                                    m.evaluationName}
+                                                </span>
                                               )}
                                               <span className="history-item-date">
                                                 {new Date(
@@ -1922,6 +2200,452 @@ export default function TeacherPanel() {
                         </div>
                       )}
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab content: Analytics */}
+              {activeTab === "analytics" && (
+                <div className="tab-content">
+                  <div className="analytics-section">
+                    <h3 style={{ marginBottom: 20 }}>Analíticas del Curso</h3>
+                    {!selectedCourse && (
+                      <p style={{ color: "var(--text-light)" }}>
+                        Selecciona un curso para ver analíticas.
+                      </p>
+                    )}
+                    {selectedCourse && (
+                      <>
+                        {/* Error */}
+                        {analyticsError && (
+                          <div
+                            className="error-box"
+                            style={{ marginBottom: 16 }}
+                          >
+                            {analyticsError}
+                          </div>
+                        )}
+
+                        {/* Progress Overview */}
+                        <CourseProgressPanel
+                          data={progressData}
+                          loading={progressLoading}
+                          onRefresh={() =>
+                            selectedCourse && fetchCourseProgress()
+                          }
+                        />
+
+                        {/* Individual Student Analysis */}
+                        <div className="panel" style={{ marginBottom: 28 }}>
+                          <div
+                            className="panel-header"
+                            style={{ marginBottom: 12 }}
+                          >
+                            <h4 style={{ margin: 0 }}>
+                              Análisis Individual de Estudiante
+                            </h4>
+                            <p
+                              style={{
+                                margin: "4px 0 0 0",
+                                fontSize: 13,
+                                color: "var(--text-light)",
+                              }}
+                            >
+                              Revisa el desempeño detallado de un estudiante en
+                              una evaluación específica
+                            </p>
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 12,
+                              marginBottom: 16,
+                            }}
+                          >
+                            <select
+                              style={{
+                                padding: "8px 12px",
+                                borderRadius: 6,
+                                minWidth: 280,
+                                flex: 1,
+                              }}
+                              value={
+                                selectedEvalIndex !== null
+                                  ? String(selectedEvalIndex)
+                                  : ""
+                              }
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setSelectedEvalIndex(
+                                  v === "" ? null : Number(v)
+                                );
+                              }}
+                            >
+                              <option value="">
+                                Selecciona una entrega de estudiante…
+                              </option>
+                              {materials.map((m, idx) => (
+                                <option key={idx} value={idx}>
+                                  {m.displayEvaluationName || m.evaluationName}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {!materials.length && (
+                            <p
+                              style={{
+                                color: "var(--text-light)",
+                                padding: "20px 0",
+                              }}
+                            >
+                              No hay evaluaciones disponibles. Sube y publica
+                              evaluaciones para ver análisis individuales.
+                            </p>
+                          )}
+                          {selectedEvalIndex !== null &&
+                            materials[selectedEvalIndex] && (
+                              <div
+                                style={{
+                                  padding: 20,
+                                  background: "var(--surface)",
+                                  borderRadius: 8,
+                                  border: "1px solid var(--border)",
+                                }}
+                              >
+                                {(() => {
+                                  const mat = materials[selectedEvalIndex];
+                                  const parsed = mat?.aiResult?.parsed;
+                                  const override = mat?.teacherOverride;
+                                  const finalScore =
+                                    override?.finalScore ??
+                                    parsed?.finalScore ??
+                                    0;
+                                  const items =
+                                    override?.items ?? parsed?.items ?? [];
+
+                                  // Get student names
+                                  const studentNames =
+                                    Array.isArray(mat?.publishedToStudents) &&
+                                    mat.publishedToStudents.length > 0
+                                      ? mat.publishedToStudents
+                                          .map(
+                                            (s: any) =>
+                                              s.fullName || s.nombre || ""
+                                          )
+                                          .filter(Boolean)
+                                          .join(", ")
+                                      : mat?.uploadedBy?.nombre || "Estudiante";
+
+                                  // Check if we have valid data
+                                  if (!parsed && !override) {
+                                    return (
+                                      <div
+                                        style={{
+                                          padding: 20,
+                                          textAlign: "center",
+                                          color: "var(--text-light)",
+                                        }}
+                                      >
+                                        Esta evaluación no ha sido procesada
+                                        todavía. Por favor, procesa la
+                                        evaluación primero desde la pestaña de
+                                        Historia.
+                                      </div>
+                                    );
+                                  }
+
+                                  if (
+                                    !Array.isArray(items) ||
+                                    items.length === 0
+                                  ) {
+                                    return (
+                                      <div
+                                        style={{
+                                          padding: 20,
+                                          textAlign: "center",
+                                          color: "var(--text-light)",
+                                        }}
+                                      >
+                                        No hay criterios de rúbrica disponibles
+                                        para esta evaluación.
+                                      </div>
+                                    );
+                                  }
+
+                                  return (
+                                    <IndividualStudentAnalysis
+                                      data={{
+                                        studentName: studentNames,
+                                        evaluationName:
+                                          mat?.evaluationName || "Evaluación",
+                                        finalScore: finalScore,
+                                        rubricItems: items.map((item: any) => ({
+                                          criterion:
+                                            item.criterion || "Sin criterio",
+                                          evaluationAssessment:
+                                            typeof item.evaluationAssessment ===
+                                            "number"
+                                              ? item.evaluationAssessment
+                                              : typeof item.teacherScore ===
+                                                "number"
+                                              ? item.teacherScore
+                                              : 0,
+                                          weight: item.weight || undefined,
+                                          feedback: item.comment || undefined,
+                                        })),
+                                        summary:
+                                          parsed?.summary || override?.summary,
+                                        strengths:
+                                          parsed?.strengths ||
+                                          override?.strengths,
+                                        weaknesses:
+                                          parsed?.weaknesses ||
+                                          override?.weaknesses,
+                                        suggestions:
+                                          parsed?.suggestions ||
+                                          override?.suggestions,
+                                        publishedAt: mat?.publishedAt,
+                                      }}
+                                    />
+                                  );
+                                })()}
+                              </div>
+                            )}
+                        </div>
+
+                        {/* Cohort Comparison Analysis */}
+                        <div className="panel" style={{ marginBottom: 28 }}>
+                          <div
+                            className="panel-header"
+                            style={{ marginBottom: 12 }}
+                          >
+                            <h4 style={{ margin: 0 }}>
+                              Análisis de Cohorte por Evaluación
+                            </h4>
+                            <p
+                              style={{
+                                margin: "4px 0 12px 0",
+                                fontSize: 13,
+                                color: "var(--text-light)",
+                              }}
+                            >
+                              Compara el rendimiento de todos los estudiantes
+                              que realizaron la misma evaluación
+                            </p>
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: 12,
+                                alignItems: "center",
+                              }}
+                            >
+                              <select
+                                style={{
+                                  padding: "6px 8px",
+                                  borderRadius: 6,
+                                  minWidth: 240,
+                                }}
+                                value={analyticsEvalName}
+                                onChange={(e) =>
+                                  setAnalyticsEvalName(e.target.value)
+                                }
+                              >
+                                <option value="">Selecciona nombre…</option>
+                                {availableEvalNames.map((n) => (
+                                  <option key={n} value={n}>
+                                    {n}
+                                  </option>
+                                ))}
+                              </select>
+                              {selectedCourse?.sections?.length > 0 && (
+                                <select
+                                  style={{
+                                    padding: "6px 8px",
+                                    borderRadius: 6,
+                                    minWidth: 160,
+                                  }}
+                                  value={analyticsSection}
+                                  onChange={(e) =>
+                                    setAnalyticsSection(e.target.value)
+                                  }
+                                >
+                                  <option value="">Todas las secciones</option>
+                                  {selectedCourse.sections.map((s: any) => (
+                                    <option key={s.code} value={s.code}>
+                                      {s.code}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                className="small-btn"
+                                disabled={cohortLoading || !analyticsEvalName}
+                                onClick={async () => {
+                                  if (!selectedCourse || !analyticsEvalName)
+                                    return;
+                                  try {
+                                    setCohortLoading(true);
+                                    setAnalyticsError(null);
+                                    const token =
+                                      localStorage.getItem("token") || "";
+                                    const data = await getCohortAnalytics(
+                                      selectedCourse._id,
+                                      {
+                                        name: analyticsEvalName,
+                                        section: analyticsSection || undefined,
+                                      },
+                                      token
+                                    );
+                                    setCohortData(data);
+                                  } catch (err: any) {
+                                    setAnalyticsError(
+                                      err?.message ||
+                                        "Error al cargar análisis por evaluación"
+                                    );
+                                  } finally {
+                                    setCohortLoading(false);
+                                  }
+                                }}
+                              >
+                                {cohortLoading ? "Cargando..." : "Analizar"}
+                              </button>
+                            </div>
+                          </div>
+                          {!analyticsEvalName && (
+                            <p style={{ color: "var(--text-light)" }}>
+                              Selecciona un nombre de evaluación para ver el
+                              comportamiento del grupo.
+                            </p>
+                          )}
+                          {cohortLoading && (
+                            <p style={{ color: "var(--text-light)" }}>
+                              Procesando analítica...
+                            </p>
+                          )}
+                          {cohortData && !cohortLoading && (
+                            <>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  gap: 20,
+                                  flexWrap: "wrap",
+                                  marginBottom: 16,
+                                }}
+                              >
+                                <div className="metric-box">
+                                  <div className="metric-label">Promedio</div>
+                                  <div className="metric-value">
+                                    {cohortData.stats.average?.toFixed(2) ??
+                                      "-"}
+                                  </div>
+                                </div>
+                                <div className="metric-box">
+                                  <div className="metric-label">Mínima</div>
+                                  <div className="metric-value">
+                                    {cohortData.stats.min?.toFixed(2) ?? "-"}
+                                  </div>
+                                </div>
+                                <div className="metric-box">
+                                  <div className="metric-label">Máxima</div>
+                                  <div className="metric-value">
+                                    {cohortData.stats.max?.toFixed(2) ?? "-"}
+                                  </div>
+                                </div>
+                                {/* Show both total submissions and unique students for clarity */}
+                                <div className="metric-box">
+                                  <div className="metric-label">Entregas</div>
+                                  <div className="metric-value">
+                                    {cohortData.stats.count}
+                                  </div>
+                                </div>
+                                <div
+                                  className="metric-box"
+                                  title="Número de alumnos únicos en estas entregas (grupo o publicadas a estudiantes)"
+                                >
+                                  <div className="metric-label">Alumnos</div>
+                                  <div className="metric-value">
+                                    {Array.isArray(cohortData.submissions)
+                                      ? (function () {
+                                          const set = new Set<string>();
+                                          cohortData.submissions.forEach(
+                                            (s) => {
+                                              if (
+                                                Array.isArray(s.students) &&
+                                                s.students.length > 0
+                                              ) {
+                                                s.students.forEach(
+                                                  (st) =>
+                                                    st.id &&
+                                                    set.add(String(st.id))
+                                                );
+                                              } else if (s.uploaderName) {
+                                                set.add(s.uploaderName);
+                                              } else {
+                                                set.add(`#${s.index}`);
+                                              }
+                                            }
+                                          );
+                                          return set.size;
+                                        })()
+                                      : 0}
+                                  </div>
+                                </div>
+                              </div>
+                              {/* Cohort summary and student scores */}
+                              <div style={{ marginBottom: 20 }}>
+                                <CohortSummaryPanel cohort={cohortData} />
+                                <h5 style={{ margin: "12px 0" }}>
+                                  Notas por estudiante
+                                </h5>
+                                <StudentScoresChart
+                                  submissions={cohortData.submissions}
+                                />
+                              </div>
+
+                              {/* Existing views retained */}
+                              <div style={{ marginBottom: 20 }}>
+                                <h5 style={{ margin: "12px 0" }}>
+                                  Distribución de notas
+                                </h5>
+                                <ScoreDistributionChart
+                                  buckets={
+                                    cohortData.stats
+                                      .distribution as unknown as DistributionBucket[]
+                                  }
+                                />
+                              </div>
+                              <div style={{ marginTop: 20 }}>
+                                <h5 style={{ margin: "12px 0 8px 0" }}>
+                                  Rendimiento por Criterio de Rúbrica
+                                </h5>
+                                <div
+                                  style={{
+                                    fontSize: 13,
+                                    color: "var(--text-light)",
+                                    marginBottom: 12,
+                                    lineHeight: 1.5,
+                                  }}
+                                >
+                                  Compara cómo todos los estudiantes rindieron
+                                  en cada criterio de la evaluación "
+                                  {cohortData.evaluationName}"
+                                  {cohortData.sectionCode
+                                    ? `, sección ${cohortData.sectionCode}`
+                                    : ""}
+                                  . Identifica criterios con bajo rendimiento
+                                  promedio o alto riesgo para intervenir.
+                                </div>
+                                <CriteriaAveragesTable
+                                  criteria={
+                                    cohortData.criteria as unknown as CriterionStat[]
+                                  }
+                                />
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
