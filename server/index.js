@@ -12,6 +12,7 @@ const User = require("./models/User");
 const Course = require("./models/Course");
 const multer = require("multer");
 const fs = require("fs");
+const XLSX = require("xlsx");
 
 const app = express();
 app.use(cors());
@@ -118,6 +119,55 @@ function sortPeopleAlpha(arr) {
     if (aFirst > bFirst) return 1;
     return 0;
   });
+}
+
+// Generate institutional email: first name segment (2-4 chars) + '.' + paternal surname.
+// Chooses the shortest (2, then 3, then 4) segment that is unused in DB and provided preview set.
+// Falls back to 4 chars + numeric suffix if all taken.
+async function generateInstitutionalEmail(nombres, apellidoPaterno, usedPreviewSet) {
+  try {
+    const norm = (s) => String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z]/g, "");
+    const firstToken = String(nombres || "").trim().split(/\s+/)[0] || "est";
+    const paternalToken = String(apellidoPaterno || "").trim().split(/\s+/)[0] || "estudiante";
+    const first = norm(firstToken) || "est";
+    const paternal = norm(paternalToken) || "estudiante";
+    const attempts = [2, 3, 4];
+    for (const len of attempts) {
+      if (first.length < len) continue; // skip if name shorter than len
+      const local = first.slice(0, len);
+      const candidate = `${local}.${paternal}@duocuc.cl`;
+      if (usedPreviewSet && usedPreviewSet.has(candidate)) continue;
+      const exists = await User.findOne({ correo: candidate }).lean();
+      if (!exists) {
+        if (usedPreviewSet) usedPreviewSet.add(candidate);
+        return candidate;
+      }
+    }
+    // Fallback: take up to 4 chars (or pad) and append numeric suffix until unique
+    let base = first.slice(0, 4);
+    if (base.length < 2) base = (first + "xx").slice(0, 2);
+    let suffix = 1;
+    while (suffix < 200) { // reasonable cap
+      const candidate = `${base}.${paternal}.${suffix}@duocuc.cl`;
+      if (usedPreviewSet && usedPreviewSet.has(candidate)) { suffix++; continue; }
+      const exists = await User.findOne({ correo: candidate }).lean();
+      if (!exists) {
+        if (usedPreviewSet) usedPreviewSet.add(candidate);
+        return candidate;
+      }
+      suffix++;
+    }
+    const lastResort = `${base}.${paternal}.${Date.now()}@duocuc.cl`;
+    if (usedPreviewSet) usedPreviewSet.add(lastResort);
+    return lastResort;
+  } catch (e) {
+    // On error, return a basic pattern
+    return `est.${Date.now()}@duocuc.cl`;
+  }
 }
 
 app.post("/api/register", async (req, res) => {
@@ -450,6 +500,22 @@ const upload = multer({
   storage,
   fileFilter,
   limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+// Excel-only uploader (for student imports)
+function excelFileFilter(req, file, cb) {
+  const allowed = [
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // .xlsx
+    "application/vnd.ms-excel", // .xls
+  ];
+  if (allowed.includes(file.mimetype)) cb(null, true);
+  else cb(new Error("Tipo de archivo no permitido. Solo .xlsx o .xls"), false);
+}
+
+const uploadExcel = multer({
+  storage,
+  fileFilter: excelFileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
 });
 
 // Upload materials for a course (evaluation and rubric)
@@ -1175,6 +1241,543 @@ app.delete(
     } catch (err) {
       console.error(err);
       return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Bulk remove students from a section
+// POST /api/courses/:id/sections/:sectionCode/students/bulk-remove
+// Body: { studentIds: string[] }
+app.post(
+  "/api/courses/:id/sections/:sectionCode/students/bulk-remove",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(req.user.id)
+      );
+      if (!isTeacher) {
+        return res.status(403).json({
+          message: "Solo los docentes del curso pueden remover estudiantes",
+        });
+      }
+
+      const section = (course.sections || []).find(
+        (s) => s.code === req.params.sectionCode
+      );
+      if (!section) {
+        return res.status(404).json({ message: "Sección no encontrada" });
+      }
+
+      const ids = Array.isArray(req.body.studentIds)
+        ? req.body.studentIds.map((x) => String(x))
+        : [];
+      if (ids.length === 0) {
+        return res
+          .status(400)
+          .json({ message: "Lista studentIds vacía" });
+      }
+
+      let removed = 0;
+      const errors = [];
+      // Filter section students excluding those listed
+      const original = Array.isArray(section.students)
+        ? section.students.map((sid) => String(sid))
+        : [];
+      const toRemoveSet = new Set(ids);
+      const keep = [];
+      for (const sid of original) {
+        if (toRemoveSet.has(sid)) {
+          removed++;
+        } else {
+          keep.push(sid);
+        }
+      }
+      section.students = keep;
+
+      // For each removed student, if not in other sections remove from course.students
+      for (const sid of ids) {
+        const stillInSection = keep.includes(sid);
+        if (stillInSection) continue; // wasn't removed (maybe not present)
+        const inOther = (course.sections || []).some(
+          (s) =>
+            s.code !== req.params.sectionCode &&
+            (s.students || []).some((x) => String(x) === String(sid))
+        );
+        if (!inOther) {
+          if (Array.isArray(course.students)) {
+            const idx = course.students.findIndex(
+              (x) => String(x) === String(sid)
+            );
+            if (idx !== -1) course.students.splice(idx, 1);
+          }
+        }
+      }
+
+      await course.save();
+      await course.populate("teachers", "nombre apellido correo");
+      await course.populate("students", "nombre apellido correo rut");
+      await course.populate("sections.students", "nombre apellido correo rut");
+
+      const out = course.toObject();
+      out.students = sortPeopleAlpha(out.students);
+      if (Array.isArray(out.sections)) {
+        out.sections = out.sections.map((s) => ({
+          ...s,
+            students: sortPeopleAlpha(s.students),
+        }));
+      }
+      return res.json({ ok: true, removed, errors, course: out });
+    } catch (err) {
+      console.error("bulk-remove error", err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Import students via Excel and return a preview (no DB changes)
+// POST /api/courses/:id/sections/:sectionCode/upload-students
+// Form-Data: file: <.xlsx|.xls>
+app.post(
+  "/api/courses/:id/sections/:sectionCode/upload-students",
+  authenticate,
+  uploadExcel.single("file"),
+  async (req, res) => {
+    let tmpPath = null;
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+
+      // Only teachers of the course can import
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(req.user.id)
+      );
+      if (!isTeacher) {
+        return res
+          .status(403)
+          .json({ message: "Solo docentes del curso pueden importar" });
+      }
+
+      const sectionCode = req.params.sectionCode;
+      const section = (course.sections || []).find(
+        (s) => s.code === sectionCode
+      );
+      if (!section)
+        return res.status(404).json({ message: "Sección no encontrada" });
+
+      const f = req.file;
+      if (!f)
+        return res
+          .status(400)
+          .json({ message: "Archivo requerido (.xlsx o .xls)" });
+      tmpPath = f.path;
+
+      const wb = XLSX.readFile(tmpPath);
+      const sheetName = wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+      // Read as arrays; detect headers robustamente y luego tomamos columnas 2-5 por defecto
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+      // Helpers for RUT handling (body without dv)
+      function computeRutDv(body) {
+        const s = String(body || "").replace(/\D/g, "");
+        let sum = 0;
+        let multiplier = 2;
+        for (let i = s.length - 1; i >= 0; i--) {
+          sum += parseInt(s[i], 10) * multiplier;
+          multiplier = multiplier === 7 ? 2 : multiplier + 1;
+        }
+        const expected = 11 - (sum % 11);
+        return expected === 11 ? "0" : expected === 10 ? "K" : String(expected);
+      }
+      function makeRut(rawDigitsMaybe) {
+        const digits = String(rawDigitsMaybe || "").replace(/\D/g, "");
+        if (!digits) return "";
+        // If already includes DV (length >= 8 with trailing dv?), keep; else compute
+        // Here the source lacks DV, so compute it from digits
+        const dv = computeRutDv(digits);
+        return (digits + dv).toUpperCase(); // stored without hyphen
+      }
+      function formatRutPretty(rut) {
+        const s = String(rut || "").replace(/[^0-9K]/gi, "");
+        if (s.length < 2) return s;
+        return `${s.slice(0, -1)}-${s.slice(-1)}`;
+      }
+
+      // Detect header row and column indexes by names; fallback to fixed 2-5
+      function findHeaderRowAndIndexes() {
+        let headerIndex = 0;
+        let idxRut = 1,
+          idxApPat = 2,
+          idxApMat = 3,
+          idxNombres = 4; // defaults (2-5)
+        for (let r = 0; r < Math.min(rows.length, 10); r++) {
+          const vals = (rows[r] || []).map((v) =>
+            String(v || "").toLowerCase()
+          );
+          const joined = vals.join(" ");
+          if (joined.includes("rut") && joined.includes("nomb")) {
+            headerIndex = r;
+            // search indexes by best-effort keywords
+            for (let c = 0; c < (rows[r] || []).length; c++) {
+              const v = String(rows[r][c] || "").toLowerCase();
+              if (v.includes("rut")) idxRut = c;
+              else if (v.includes("apellido pater")) idxApPat = c;
+              else if (v.includes("apellido mater")) idxApMat = c;
+              else if (v.includes("nombre")) idxNombres = c;
+            }
+            break;
+          }
+        }
+        return { headerIndex, idxRut, idxApPat, idxApMat, idxNombres };
+      }
+
+      const { headerIndex, idxRut, idxApPat, idxApMat, idxNombres } =
+        findHeaderRowAndIndexes();
+
+      const seenRuts = new Set();
+      const usedGeneratedEmails = new Set();
+      const items = [];
+      for (let i = headerIndex + 1; i < rows.length; i++) {
+        const row = rows[i];
+        if (!Array.isArray(row)) continue;
+        const rawRutCell = row[idxRut];
+        const apPaterno = String(row[idxApPat] || "").trim();
+        const apMaterno = String(row[idxApMat] || "").trim();
+        const nombres = String(row[idxNombres] || "").trim();
+
+        if (!rawRutCell && !nombres) continue; // skip empty rows
+
+        // optional correo (try immediate next column after nombres)
+        let rawCorreo = "";
+        const possibleCorreo = row[idxNombres + 1];
+        if (possibleCorreo && String(possibleCorreo).includes("@"))
+          rawCorreo = String(possibleCorreo).trim();
+
+        // Normalize RUT from body or full
+        const only = String(rawRutCell || "")
+          .replace(/[^0-9kK]/g, "")
+          .toUpperCase();
+        let rut = "";
+        if (!only) {
+          // empty or invalid
+          items.push({
+            index: i + 1,
+            rutOriginal: String(rawRutCell || ""),
+            rut: "",
+            nombre: nombres,
+            apellido: `${apPaterno} ${apMaterno}`.trim(),
+            correo: rawCorreo,
+            status: "error_format",
+            reason: "RUT vacío",
+          });
+          continue;
+        } else if (/^[0-9]{1,8}$/i.test(only)) {
+          rut = (only + computeRutDv(only)).toUpperCase();
+        } else if (/^[0-9]{1,8}[0-9K]$/i.test(only)) {
+          rut = only.toUpperCase();
+        } else {
+          // malformed
+          rut = only.toUpperCase();
+        }
+
+        const nombre = nombres;
+        const apellido = `${apPaterno} ${apMaterno}`.trim();
+        const correo = String(rawCorreo || "").trim();
+
+        if (!nombre || !apellido) {
+          items.push({
+            index: i + 1,
+            rutOriginal: String(rawRutCell || ""),
+            rut,
+            nombre,
+            apellido,
+            correo,
+            status: "error_format",
+            reason: "Nombre/Apellidos requeridos",
+          });
+          continue;
+        }
+        if (!validateRut(rut)) {
+          items.push({
+            index: i + 1,
+            rutOriginal: String(rawRutCell || ""),
+            rut,
+            nombre,
+            apellido,
+            correo,
+            status: "error_format",
+            reason: "RUT inválido",
+          });
+          continue;
+        }
+        if (seenRuts.has(rut)) {
+          items.push({
+            index: i + 1,
+            rutOriginal: String(rawRutCell || ""),
+            rut,
+            nombre,
+            apellido,
+            correo,
+            status: "error_format",
+            reason: "RUT duplicado en archivo",
+          });
+          continue;
+        }
+        seenRuts.add(rut);
+
+        // Find existing user by rut (several forms)
+        const hyphen = `${rut.slice(0, -1)}-${rut.slice(-1)}`;
+        let existing = await User.findOne({
+          rut: { $in: [rut, hyphen] },
+        }).lean();
+        if (!existing)
+          existing = await User.findOne({
+            rut: new RegExp(`^${rut.slice(0, -1)}[-.]?${rut.slice(-1)}$`, "i"),
+          }).lean();
+
+        if (existing) {
+          // Check enrollment conflicts in this course
+          const inThisSection = (section.students || []).some(
+            (sid) => String(sid) === String(existing._id)
+          );
+          const inOtherSection = (course.sections || []).some(
+            (s) =>
+              s.code !== sectionCode &&
+              (s.students || []).some(
+                (sid) => String(sid) === String(existing._id)
+              )
+          );
+          const reason = inThisSection
+            ? "Ya está en esta sección"
+            : inOtherSection
+            ? "Ya está en otra sección del curso"
+            : "Usuario existente";
+          items.push({
+            index: i + 1,
+            rutOriginal: String(rawRutCell || ""),
+            rut,
+            nombre: existing.nombre || nombre,
+            apellido: existing.apellido || apellido,
+            correo: existing.correo || correo,
+            status: "existing_user",
+            reason,
+            studentId: String(existing._id),
+          });
+        } else {
+          // Generate institutional email if missing; ensure uniqueness in preview
+          let useCorreo = correo;
+          if (!useCorreo) {
+            useCorreo = await generateInstitutionalEmail(nombre, apPaterno, usedGeneratedEmails);
+          } else {
+            // Normalize and ensure uniqueness within preview & DB
+            const baseProvided = useCorreo.trim();
+            let attempt = baseProvided;
+            let suffix = 1;
+            while (usedGeneratedEmails.has(attempt) || (await User.findOne({ correo: attempt }).lean())) {
+              const [local, domain] = baseProvided.split("@");
+              const dom = domain || "duocuc.cl";
+              attempt = `${local}.${suffix}@${dom}`;
+              suffix++;
+            }
+            useCorreo = attempt;
+            usedGeneratedEmails.add(useCorreo);
+          }
+          items.push({
+            index: i + 1,
+            rutOriginal: String(rawRutCell || ""),
+            rut,
+            nombre,
+            apellido,
+            correo: useCorreo,
+            status: "new_user",
+          });
+        }
+      }
+
+      const counts = items.reduce(
+        (acc, it) => {
+          acc[it.status] = (acc[it.status] || 0) + 1;
+          return acc;
+        },
+        { new_user: 0, existing_user: 0, error_format: 0 }
+      );
+
+      return res.json({
+        preview: {
+          counts,
+          items,
+          sectionCode,
+        },
+      });
+    } catch (err) {
+      console.error("upload-students error", err);
+      return res.status(500).json({ message: err.message || "Error interno" });
+    } finally {
+      try {
+        if (tmpPath && fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {}
+    }
+  }
+);
+
+// Confirm students import: create accounts (new_user) and/or enroll (existing_user)
+// POST /api/courses/:id/sections/:sectionCode/confirm-students
+// Body: { items: PreviewItem[] }
+app.post(
+  "/api/courses/:id/sections/:sectionCode/confirm-students",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const course = await Course.findById(req.params.id);
+      if (!course)
+        return res.status(404).json({ message: "Curso no encontrado" });
+
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(req.user.id)
+      );
+      if (!isTeacher) {
+        return res
+          .status(403)
+          .json({ message: "Solo docentes del curso pueden confirmar" });
+      }
+
+      const sectionCode = req.params.sectionCode;
+      const section = (course.sections || []).find(
+        (s) => s.code === sectionCode
+      );
+      if (!section)
+        return res.status(404).json({ message: "Sección no encontrada" });
+
+      const items = Array.isArray(req.body.items) ? req.body.items : [];
+      if (items.length === 0)
+        return res.status(400).json({ message: "Lista de estudiantes vacía" });
+
+      function normalizeRut(raw) {
+        return String(raw || "")
+          .replace(/[^0-9kK]/g, "")
+          .toUpperCase();
+      }
+
+      let created = 0;
+      let enrolled = 0;
+      const errors = [];
+
+      for (const it of items) {
+        const rut = normalizeRut(it.rut || it.rutOriginal);
+        if (!rut || !validateRut(rut)) {
+          errors.push({
+            rut: it.rut || it.rutOriginal,
+            reason: "RUT inválido",
+          });
+          continue;
+        }
+
+        let user = null;
+        if (it.status === "existing_user" && it.studentId) {
+          user = await User.findById(it.studentId);
+          if (!user) {
+            // fallback by rut
+            user = await User.findOne({ rut });
+          }
+        } else if (it.status === "new_user") {
+          // Check again if exists by rut (race safety)
+          user = await User.findOne({ rut });
+          if (!user) {
+            const nombre = String(it.nombre || "").trim();
+            const apellido = String(it.apellido || "").trim();
+            let correo = String(it.correo || "").trim();
+            if (!correo) {
+              // Generate from institucional pattern (first name + paternal surname)
+              const apPaterno = apellido.split(/\s+/)[0] || apellido;
+              correo = await generateInstitutionalEmail(nombre, apPaterno, null);
+            }
+            // Ensure uniqueness in DB even if provided or generated
+            let finalCorreo = correo;
+            let suffix = 1;
+            while (await User.findOne({ correo: finalCorreo })) {
+              const [local, domain] = correo.split("@");
+              const dom = domain || "duocuc.cl";
+              finalCorreo = `${local}.${suffix}@${dom}`;
+              suffix++;
+            }
+
+            const hashed = await bcrypt.hash(rut, 10);
+            user = new User({
+              nombre: nombre || "Estudiante",
+              apellido: apellido || "",
+              rut,
+              correo: finalCorreo,
+              perfil: "Estudiante",
+              password: hashed,
+            });
+            await user.save();
+            created++;
+          }
+        } else {
+          // Skip unknown status
+          continue;
+        }
+
+        if (!user) continue;
+
+        // Enrollment: ensure not already in other section of same course
+        const inOther = (course.sections || []).some(
+          (s) =>
+            s.code !== sectionCode &&
+            (s.students || []).some((sid) => String(sid) === String(user._id))
+        );
+        if (inOther) {
+          errors.push({
+            rut,
+            correo: user.correo,
+            reason: "Ya inscrito en otra sección del curso",
+          });
+          continue;
+        }
+
+        // If already in this section, skip
+        const alreadyHere = (section.students || []).some(
+          (sid) => String(sid) === String(user._id)
+        );
+        if (alreadyHere) continue;
+
+        // Add to section and course
+        if (!section.students) section.students = [];
+        section.students.push(user._id);
+        if (!course.students) course.students = [];
+        if (!course.students.some((sid) => String(sid) === String(user._id))) {
+          course.students.push(user._id);
+        }
+        enrolled++;
+      }
+
+      await course.save();
+      await course.populate("teachers", "nombre apellido correo");
+      await course.populate("students", "nombre apellido correo rut");
+      await course.populate("sections.students", "nombre apellido correo rut");
+
+      const out = course.toObject();
+      out.students = sortPeopleAlpha(out.students);
+      if (Array.isArray(out.sections)) {
+        out.sections = out.sections.map((s) => ({
+          ...s,
+          students: sortPeopleAlpha(s.students),
+        }));
+      }
+
+      return res.json({ ok: true, created, enrolled, errors, course: out });
+    } catch (err) {
+      console.error("confirm-students error", err);
+      return res.status(500).json({ message: err.message || "Error interno" });
     }
   }
 );
@@ -2679,6 +3282,90 @@ app.delete(
       });
     } catch (err) {
       console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
+// Bulk remove students from a course (dev: also deletes User documents)
+// POST /api/courses/:id/students/bulk-remove
+// Body: { studentIds: string[] }
+app.post(
+  "/api/courses/:id/students/bulk-remove",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      const courseId = req.params.id;
+      const ids = Array.isArray(req.body.studentIds)
+        ? req.body.studentIds.map((x) => String(x))
+        : [];
+      if (ids.length === 0) {
+        return res.status(400).json({ message: "Lista studentIds vacía" });
+      }
+
+      const course = await Course.findById(courseId);
+      if (!course) {
+        return res.status(404).json({ message: "Curso no encontrado" });
+      }
+
+      // Authorization: teacher or admin
+      const userId = req.user && req.user.id;
+      const isTeacher = (course.teachers || []).some(
+        (t) => String(t) === String(userId)
+      );
+      if (!isTeacher && req.user.perfil !== "Administrador") {
+        return res.status(403).json({ message: "No autorizado" });
+      }
+
+      // Remove from course.students
+      const current = Array.isArray(course.students)
+        ? course.students.map((s) => String(s))
+        : [];
+      const toRemoveSet = new Set(ids);
+      const keep = current.filter((sid) => !toRemoveSet.has(sid));
+      const actuallyRemoved = current.filter((sid) => toRemoveSet.has(sid));
+      course.students = keep;
+
+      // Remove from each section
+      if (Array.isArray(course.sections)) {
+        for (const sec of course.sections) {
+          if (!Array.isArray(sec.students)) continue;
+          sec.students = sec.students.filter(
+            (sid) => !toRemoveSet.has(String(sid))
+          );
+        }
+      }
+
+      await course.save();
+
+      // Development behavior: delete user documents entirely.
+      // In production this should only unenroll, not delete users.
+      try {
+        if (process.env.NODE_ENV !== "production" && actuallyRemoved.length) {
+          await User.deleteMany({ _id: { $in: actuallyRemoved } });
+        }
+      } catch (e) {
+        // Non-fatal; log error
+        console.error("Bulk user deletion error", e);
+      }
+
+      const populated = await Course.findById(courseId)
+        .populate("teachers", "nombre apellido correo")
+        .populate("students", "nombre apellido correo rut")
+        .populate("sections.students", "nombre apellido correo rut");
+
+      const out = populated.toObject();
+      out.students = sortPeopleAlpha(out.students);
+      if (Array.isArray(out.sections)) {
+        out.sections = out.sections.map((s) => ({
+          ...s,
+          students: sortPeopleAlpha(s.students),
+        }));
+      }
+      return res.json({ ok: true, removed: actuallyRemoved.length, course: out });
+    } catch (err) {
+      console.error("bulk-remove-course error", err);
       return res.status(500).json({ message: "Error interno" });
     }
   }

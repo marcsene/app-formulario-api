@@ -173,6 +173,14 @@ export default function TeacherPanel() {
   // Status management state
   const [currentStatus, setCurrentStatus] = useState<string>("pending_review");
   const [publishing, setPublishing] = useState(false);
+  // Bulk removal state for section students
+  const [bulkRemoveSection, setBulkRemoveSection] = useState<string | null>(null);
+  const [bulkSelected, setBulkSelected] = useState<Record<string, boolean>>({});
+  const [bulkRemoving, setBulkRemoving] = useState(false);
+  // Bulk removal state for course-level students
+  const [bulkCourseMode, setBulkCourseMode] = useState(false);
+  const [bulkCourseSelected, setBulkCourseSelected] = useState<Record<string, boolean>>({});
+  const [bulkCourseRemoving, setBulkCourseRemoving] = useState(false);
 
   // Compute a final grade to display in the sidebar.
   // Logic:
@@ -1167,6 +1175,11 @@ export default function TeacherPanel() {
   const [sectionSearchQuery, setSectionSearchQuery] = useState("");
   const [sectionSearchResults, setSectionSearchResults] = useState<any[]>([]);
   const [sectionSearching, setSectionSearching] = useState(false);
+  // Section Excel import state
+  const [importSection, setImportSection] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<any | null>(null);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const [confirmingImport, setConfirmingImport] = useState(false);
 
   // Selected students for publishing evaluation
   const [selectedStudentsForPublish, setSelectedStudentsForPublish] = useState<
@@ -2118,6 +2131,33 @@ export default function TeacherPanel() {
                         Estudiantes Inscritos (
                         {selectedCourse.students?.length || 0})
                       </h4>
+                      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                        <button
+                          className="ghost"
+                          style={{ padding: '6px 12px', fontSize: 13 }}
+                          onClick={() => {
+                            if (bulkCourseMode) {
+                              setBulkCourseMode(false);
+                              setBulkCourseSelected({});
+                            } else {
+                              setBulkCourseMode(true);
+                              setBulkCourseSelected({});
+                            }
+                          }}
+                        >
+                          {bulkCourseMode ? 'Cancelar selección múltiple' : 'Eliminar varios'}
+                        </button>
+                        {bulkCourseMode && (
+                          <button
+                            className="ghost"
+                            style={{ padding: '6px 12px', fontSize: 13 }}
+                            onClick={() => setBulkCourseSelected({})}
+                            disabled={bulkCourseRemoving}
+                          >
+                            Limpiar selección
+                          </button>
+                        )}
+                      </div>
                       {selectedCourse.students &&
                       selectedCourse.students.length > 0 ? (
                         <div
@@ -2154,30 +2194,42 @@ export default function TeacherPanel() {
                                   alignItems: "center",
                                 }}
                               >
-                                <div>
-                                  <div style={{ fontWeight: 600 }}>
-                                    {student.nombre} {student.apellido}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: 13,
-                                      color: "var(--text-light)",
-                                      marginTop: 2,
-                                    }}
-                                  >
-                                    {student.correo}{" "}
-                                    {student.rut && `| RUT: ${student.rut}`}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                  {bulkCourseMode && (
+                                    <input
+                                      type="checkbox"
+                                      checked={!!bulkCourseSelected[student._id]}
+                                      onChange={(e) => {
+                                        setBulkCourseSelected((prev) => ({
+                                          ...prev,
+                                          [student._id]: e.target.checked,
+                                        }));
+                                      }}
+                                    />
+                                  )}
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{ fontWeight: 600 }}>
+                                      {student.nombre} {student.apellido}
+                                    </span>
+                                    <span
+                                      style={{
+                                        fontSize: 13,
+                                        color: 'var(--text-light)',
+                                        marginTop: 2,
+                                      }}
+                                    >
+                                      {student.correo} {student.rut && `| RUT: ${student.rut}`}
+                                    </span>
                                   </div>
                                 </div>
                                 <button
                                   className="ghost"
-                                  onClick={() =>
-                                    removeStudentFromCourse(student._id)
-                                  }
+                                  disabled={bulkCourseMode}
+                                  onClick={() => removeStudentFromCourse(student._id)}
                                   style={{
-                                    padding: "6px 12px",
-                                    fontSize: "13px",
-                                    color: "var(--error-color, #ef4444)",
+                                    padding: '6px 12px',
+                                    fontSize: '13px',
+                                    color: 'var(--error-color, #ef4444)',
                                   }}
                                 >
                                   Remover
@@ -2197,6 +2249,59 @@ export default function TeacherPanel() {
                           <p style={{ fontSize: 14, marginTop: 8 }}>
                             Usa el buscador arriba para agregar estudiantes.
                           </p>
+                        </div>
+                      )}
+                      {bulkCourseMode && (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            padding: 12,
+                            border: '1px solid var(--border)',
+                            borderRadius: 8,
+                            background: 'var(--surface)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 12,
+                          }}
+                        >
+                          <div style={{ fontSize: 13 }}>
+                            Seleccionados: {Object.values(bulkCourseSelected).filter(Boolean).length}
+                          </div>
+                          <button
+                            className="primary"
+                            disabled={bulkCourseRemoving || Object.values(bulkCourseSelected).filter(Boolean).length === 0}
+                            onClick={async () => {
+                              const ids = Object.entries(bulkCourseSelected).filter(([_, v]) => v).map(([id]) => id);
+                              if (ids.length === 0) return;
+                              if (!confirm(`¿Eliminar ${ids.length} estudiantes del curso (y borrar usuarios en dev)?`)) return;
+                              setBulkCourseRemoving(true);
+                              try {
+                                const token = localStorage.getItem('token') || '';
+                                const resp = await fetch(`http://localhost:4000/api/courses/${selectedCourse._id}/students/bulk-remove`, {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    Authorization: `Bearer ${token}`,
+                                  },
+                                  body: JSON.stringify({ studentIds: ids }),
+                                });
+                                const data = await resp.json();
+                                if (!resp.ok) throw new Error(data.message || 'Error en eliminación múltiple curso');
+                                setSelectedCourse(data.course);
+                                setCourses((prev) => prev.map((c) => c._id === data.course._id ? data.course : c));
+                                alert(`Removidos del curso: ${data.removed}`);
+                                setBulkCourseSelected({});
+                                setBulkCourseMode(false);
+                              } catch (err: any) {
+                                alert(err.message || 'Error al remover múltiples');
+                              } finally {
+                                setBulkCourseRemoving(false);
+                              }
+                            }}
+                          >
+                            {bulkCourseRemoving ? 'Eliminando...' : 'Remover seleccionados'}
+                          </button>
                         </div>
                       )}
                     </div>
@@ -4062,18 +4167,297 @@ export default function TeacherPanel() {
                             inscritos
                           </div>
                         </div>
-                        <button
-                          className="ghost"
-                          onClick={() => removeSection(section.code)}
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button
+                            className="ghost"
+                            onClick={() => {
+                              setImportSection(
+                                importSection === section.code
+                                  ? null
+                                  : section.code
+                              );
+                              setImportPreview(null);
+                            }}
+                            style={{ padding: "8px 12px", fontSize: 13 }}
+                          >
+                            Importar Estudiantes (Excel)
+                          </button>
+                          <button
+                            className="ghost"
+                            onClick={() => {
+                              if (bulkRemoveSection === section.code) {
+                                setBulkRemoveSection(null);
+                                setBulkSelected({});
+                              } else {
+                                setBulkRemoveSection(section.code);
+                                setBulkSelected({});
+                              }
+                            }}
+                            style={{ padding: "8px 12px", fontSize: 13 }}
+                          >
+                            {bulkRemoveSection === section.code ? "Cancelar selección" : "Eliminar varios"}
+                          </button>
+                          <button
+                            className="ghost"
+                            onClick={() => removeSection(section.code)}
+                            style={{
+                              padding: "8px 16px",
+                              color: "var(--error-color, #ef4444)",
+                              fontSize: 13,
+                            }}
+                          >
+                            Eliminar
+                          </button>
+                        </div>
+                      </div>
+
+                      {importSection === section.code && (
+                        <div
                           style={{
-                            padding: "8px 16px",
-                            color: "var(--error-color, #ef4444)",
-                            fontSize: 13,
+                            marginTop: 8,
+                            padding: 12,
+                            border: "1px dashed var(--border)",
+                            borderRadius: 8,
+                            background: "var(--surface)",
                           }}
                         >
-                          Eliminar
-                        </button>
-                      </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 8,
+                              alignItems: "center",
+                            }}
+                          >
+                            <input
+                              type="file"
+                              accept=".xlsx,.xls"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file || !selectedCourse) return;
+                                setImportingExcel(true);
+                                setImportPreview(null);
+                                try {
+                                  const token =
+                                    localStorage.getItem("token") || "";
+                                  const fd = new FormData();
+                                  fd.append("file", file);
+                                  const resp = await fetch(
+                                    `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${section.code}/upload-students`,
+                                    {
+                                      method: "POST",
+                                      headers: {
+                                        Authorization: `Bearer ${token}`,
+                                      },
+                                      body: fd,
+                                    }
+                                  );
+                                  const data = await resp.json();
+                                  if (!resp.ok)
+                                    throw new Error(
+                                      data.message || "Error al procesar Excel"
+                                    );
+                                  setImportPreview(data.preview || null);
+                                } catch (err: any) {
+                                  alert(
+                                    err.message || "Error al importar Excel"
+                                  );
+                                  setImportPreview(null);
+                                } finally {
+                                  setImportingExcel(false);
+                                }
+                              }}
+                            />
+                            {importingExcel && (
+                              <span
+                                style={{
+                                  fontSize: 13,
+                                  color: "var(--text-light)",
+                                }}
+                              >
+                                Procesando archivo...
+                              </span>
+                            )}
+                          </div>
+                          {importPreview && (
+                            <div style={{ marginTop: 12 }}>
+                              <div style={{ fontSize: 14, marginBottom: 8 }}>
+                                Vista previa:
+                                <strong>
+                                  {" "}
+                                  {importPreview.counts.new_user}
+                                </strong>{" "}
+                                nuevos,
+                                <strong>
+                                  {" "}
+                                  {importPreview.counts.existing_user}
+                                </strong>{" "}
+                                existentes,
+                                <strong>
+                                  {" "}
+                                  {importPreview.counts.error_format}
+                                </strong>{" "}
+                                errores
+                              </div>
+                              <div
+                                style={{
+                                  maxHeight: 220,
+                                  overflowY: "auto",
+                                  border: "1px solid var(--border)",
+                                  borderRadius: 6,
+                                }}
+                              >
+                                {(importPreview.items || []).map(
+                                  (it: any, idx: number) => (
+                                    <div
+                                      key={idx}
+                                      style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        padding: "8px 10px",
+                                        borderBottom: "1px solid var(--border)",
+                                        fontSize: 13,
+                                        background:
+                                          it.status === "error_format"
+                                            ? "#fff2f2"
+                                            : it.status === "new_user"
+                                            ? "#f0fff4"
+                                            : "#f5f7ff",
+                                      }}
+                                    >
+                                      <div>
+                                        <div style={{ fontWeight: 600 }}>
+                                          {it.nombre} {it.apellido}
+                                        </div>
+                                        <div
+                                          style={{ color: "var(--text-light)" }}
+                                        >
+                                          RUT: {it.rut}{" "}
+                                          {it.correo ? `• ${it.correo}` : ""}
+                                        </div>
+                                      </div>
+                                      <div>
+                                        {it.status === "error_format" && (
+                                          <span style={{ color: "#ef4444" }}>
+                                            Error: {it.reason}
+                                          </span>
+                                        )}
+                                        {it.status === "new_user" && (
+                                          <span style={{ color: "#059669" }}>
+                                            Nuevo usuario
+                                          </span>
+                                        )}
+                                        {it.status === "existing_user" && (
+                                          <span style={{ color: "#2563eb" }}>
+                                            Usuario existente
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  gap: 8,
+                                  marginTop: 10,
+                                }}
+                              >
+                                <button
+                                  className="primary"
+                                  disabled={
+                                    confirmingImport ||
+                                    (importPreview.counts.error_format ?? 0) > 0
+                                  }
+                                  onClick={async () => {
+                                    if (!selectedCourse || !importPreview)
+                                      return;
+                                    if (
+                                      (importPreview.counts.error_format ?? 0) >
+                                        0 &&
+                                      !confirm(
+                                        "Hay filas con error. ¿Continuar sólo con válidas?"
+                                      )
+                                    )
+                                      return;
+                                    setConfirmingImport(true);
+                                    try {
+                                      const token =
+                                        localStorage.getItem("token") || "";
+                                      const payload = {
+                                        items: (
+                                          importPreview.items || []
+                                        ).filter(
+                                          (it: any) =>
+                                            it.status === "new_user" ||
+                                            it.status === "existing_user"
+                                        ),
+                                      };
+                                      const resp = await fetch(
+                                        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${section.code}/confirm-students`,
+                                        {
+                                          method: "POST",
+                                          headers: {
+                                            "Content-Type": "application/json",
+                                            Authorization: `Bearer ${token}`,
+                                          },
+                                          body: JSON.stringify(payload),
+                                        }
+                                      );
+                                      const data = await resp.json();
+                                      if (!resp.ok)
+                                        throw new Error(
+                                          data.message || "Error al confirmar"
+                                        );
+                                      // Update course with returned object
+                                      setSelectedCourse(data.course);
+                                      setCourses((prev) =>
+                                        prev.map((c) =>
+                                          c._id === data.course._id
+                                            ? data.course
+                                            : c
+                                        )
+                                      );
+                                      setImportPreview(null);
+                                      setImportSection(null);
+                                      alert(
+                                        `Creado: ${data.created}, Inscrito: ${data.enrolled}`
+                                      );
+                                    } catch (err: any) {
+                                      alert(
+                                        err.message || "Error al confirmar"
+                                      );
+                                    } finally {
+                                      setConfirmingImport(false);
+                                    }
+                                  }}
+                                >
+                                  {confirmingImport
+                                    ? "Confirmando..."
+                                    : "Confirmar Registro"}
+                                </button>
+                                <button
+                                  className="ghost"
+                                  onClick={() => {
+                                    setImportPreview(null);
+                                  }}
+                                >
+                                  Limpiar
+                                </button>
+                                <button
+                                  className="ghost"
+                                  onClick={() => {
+                                    setImportSection(null);
+                                    setImportPreview(null);
+                                  }}
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Students in this section */}
                       {section.students && section.students.length > 0 ? (
@@ -4110,7 +4494,19 @@ export default function TeacherPanel() {
                                   fontSize: 13,
                                 }}
                               >
-                                <div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                  {bulkRemoveSection === section.code && (
+                                    <input
+                                      type="checkbox"
+                                      checked={!!bulkSelected[student._id]}
+                                      onChange={(e) => {
+                                        setBulkSelected((prev) => ({
+                                          ...prev,
+                                          [student._id]: e.target.checked,
+                                        }));
+                                      }}
+                                    />
+                                  )}
                                   <span style={{ fontWeight: 500 }}>
                                     {student.nombre} {student.apellido}
                                   </span>
@@ -4136,6 +4532,7 @@ export default function TeacherPanel() {
                                     fontSize: 12,
                                     color: "var(--error-color, #ef4444)",
                                   }}
+                                  disabled={bulkRemoveSection === section.code}
                                 >
                                   Remover
                                 </button>
@@ -4155,6 +4552,74 @@ export default function TeacherPanel() {
                           }}
                         >
                           No hay estudiantes en esta sección
+                        </div>
+                      )}
+
+                      {bulkRemoveSection === section.code && (
+                        <div
+                          style={{
+                            marginTop: 12,
+                            padding: 12,
+                            border: "1px solid var(--border)",
+                            borderRadius: 8,
+                            background: "var(--surface)",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 12,
+                          }}
+                        >
+                          <div style={{ fontSize: 13 }}>
+                            Seleccionados: {Object.values(bulkSelected).filter(Boolean).length}
+                          </div>
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <button
+                              className="ghost"
+                              onClick={() => setBulkSelected({})}
+                              disabled={bulkRemoving}
+                            >
+                              Limpiar selección
+                            </button>
+                            <button
+                              className="primary"
+                              disabled={bulkRemoving || Object.values(bulkSelected).filter(Boolean).length === 0}
+                              onClick={async () => {
+                                const ids = Object.entries(bulkSelected)
+                                  .filter(([_, v]) => v)
+                                  .map(([id]) => id);
+                                if (ids.length === 0) return;
+                                if (!confirm(`¿Eliminar ${ids.length} estudiantes de la sección ${section.code}?`)) return;
+                                setBulkRemoving(true);
+                                try {
+                                  const token = localStorage.getItem("token") || "";
+                                  const resp = await fetch(
+                                    `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${section.code}/students/bulk-remove`,
+                                    {
+                                      method: "POST",
+                                      headers: {
+                                        "Content-Type": "application/json",
+                                        Authorization: `Bearer ${token}`,
+                                      },
+                                      body: JSON.stringify({ studentIds: ids }),
+                                    }
+                                  );
+                                  const data = await resp.json();
+                                  if (!resp.ok) throw new Error(data.message || "Error en eliminación múltiple");
+                                  setSelectedCourse(data.course);
+                                  setCourses((prev) => prev.map((c) => (c._id === data.course._id ? data.course : c)));
+                                  alert(`Removidos: ${data.removed}`);
+                                  setBulkSelected({});
+                                  setBulkRemoveSection(null);
+                                } catch (err: any) {
+                                  alert(err.message || "Error al remover múltiples");
+                                } finally {
+                                  setBulkRemoving(false);
+                                }
+                              }}
+                            >
+                              {bulkRemoving ? "Eliminando..." : "Remover seleccionados"}
+                            </button>
+                          </div>
                         </div>
                       )}
 
