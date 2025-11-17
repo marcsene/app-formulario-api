@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import type { CourseProgress } from "../../services/analyticsApi";
 import {
   ResponsiveContainer,
@@ -13,7 +13,7 @@ import {
 export interface CourseProgressPanelProps {
   data: CourseProgress | null;
   loading?: boolean;
-  onRefresh?: () => void;
+  onRefresh?: (groupBy: string) => void;
 }
 
 export const CourseProgressPanel: React.FC<CourseProgressPanelProps> = ({
@@ -21,6 +21,15 @@ export const CourseProgressPanel: React.FC<CourseProgressPanelProps> = ({
   loading,
   onRefresh,
 }) => {
+  const [groupBy, setGroupBy] = useState<string>("name");
+
+  const handleGroupByChange = (newGroupBy: string) => {
+    setGroupBy(newGroupBy);
+    if (onRefresh) {
+      onRefresh(newGroupBy);
+    }
+  };
+
   return (
     <div className="panel" style={{ marginBottom: 28 }}>
       <div
@@ -30,12 +39,44 @@ export const CourseProgressPanel: React.FC<CourseProgressPanelProps> = ({
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
         }}
       >
         <h4 style={{ margin: 0 }}>Progreso del Curso</h4>
-        <button className="small-btn" disabled={!!loading} onClick={onRefresh}>
-          {loading ? "Actualizando..." : "Refrescar"}
-        </button>
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
+          <label style={{ fontSize: 13, fontWeight: 500 }}>Agrupar por:</label>
+          <select
+            value={groupBy}
+            onChange={(e) => handleGroupByChange(e.target.value)}
+            disabled={!!loading}
+            style={{
+              padding: "4px 8px",
+              fontSize: 13,
+              borderRadius: 4,
+              border: "1px solid var(--border)",
+            }}
+          >
+            <option value="name">Nombre de Evaluación</option>
+            <option value="name+unit">Nombre + Unidad</option>
+            <option value="name+section">Nombre + Sección</option>
+            <option value="name+unit+section">Nombre + Unidad + Sección</option>
+          </select>
+          <button
+            className="small-btn"
+            disabled={!!loading}
+            onClick={() => onRefresh && onRefresh(groupBy)}
+          >
+            {loading ? "Actualizando..." : "Refrescar"}
+          </button>
+        </div>
       </div>
       {!data && !loading && (
         <p style={{ color: "var(--text-light)" }}>
@@ -106,16 +147,18 @@ export const CourseProgressPanel: React.FC<CourseProgressPanelProps> = ({
                 <th style={{ textAlign: "left" }}>#</th>
                 <th style={{ textAlign: "left" }}>Evaluación</th>
                 <th style={{ textAlign: "left" }}>Unidad</th>
+                <th style={{ textAlign: "left" }}>Sección</th>
                 <th style={{ textAlign: "left" }}>Promedio</th>
                 <th style={{ textAlign: "left" }}>Alumnos</th>
               </tr>
             </thead>
             <tbody>
-              {data.evaluations.map((ev) => (
+              {data.evaluations.map((ev, idx) => (
                 <tr key={ev.key}>
-                  <td>{ev.index + 1}</td>
+                  <td>{idx + 1}</td>
                   <td>{ev.evaluationName || "-"}</td>
                   <td>{ev.unit || "-"}</td>
+                  <td>{ev.sectionCode || "-"}</td>
                   <td>{ev.averageScore?.toFixed(2)}</td>
                   <td>{ev.studentCount}</td>
                 </tr>

@@ -23,6 +23,78 @@ import coeviaWhite from "../assets/COEVIA_LOGO_BLANCO.png";
 import Sidebar from "../components/Sidebar";
 import { useNavigate } from "react-router-dom";
 
+// Student row component for reusability
+const StudentRow = memo(function StudentRow({
+  student,
+  isLast,
+  bulkCourseMode,
+  bulkCourseSelected,
+  setBulkCourseSelected,
+  removeStudentFromCourse,
+}: {
+  student: any;
+  isLast: boolean;
+  bulkCourseMode: boolean;
+  bulkCourseSelected: Record<string, boolean>;
+  setBulkCourseSelected: React.Dispatch<
+    React.SetStateAction<Record<string, boolean>>
+  >;
+  removeStudentFromCourse: (studentId: string) => void;
+}) {
+  return (
+    <div
+      style={{
+        padding: "12px",
+        borderBottom: isLast ? "none" : "1px solid var(--border)",
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        {bulkCourseMode && (
+          <input
+            type="checkbox"
+            checked={!!bulkCourseSelected[student._id]}
+            onChange={(e) => {
+              setBulkCourseSelected((prev) => ({
+                ...prev,
+                [student._id]: e.target.checked,
+              }));
+            }}
+          />
+        )}
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <span style={{ fontWeight: 600 }}>
+            {student.nombre} {student.apellido}
+          </span>
+          <span
+            style={{
+              fontSize: 13,
+              color: "var(--text-light)",
+              marginTop: 2,
+            }}
+          >
+            {student.correo} {student.rut && `| RUT: ${student.rut}`}
+          </span>
+        </div>
+      </div>
+      <button
+        className="ghost"
+        disabled={bulkCourseMode}
+        onClick={() => removeStudentFromCourse(student._id)}
+        style={{
+          padding: "6px 12px",
+          fontSize: "13px",
+          color: "var(--error-color, #ef4444)",
+        }}
+      >
+        Remover
+      </button>
+    </div>
+  );
+});
+
 // Small component to trigger analysis of a material
 const PromptAnalyzer = memo(function PromptAnalyzer({
   material,
@@ -174,12 +246,16 @@ export default function TeacherPanel() {
   const [currentStatus, setCurrentStatus] = useState<string>("pending_review");
   const [publishing, setPublishing] = useState(false);
   // Bulk removal state for section students
-  const [bulkRemoveSection, setBulkRemoveSection] = useState<string | null>(null);
+  const [bulkRemoveSection, setBulkRemoveSection] = useState<string | null>(
+    null
+  );
   const [bulkSelected, setBulkSelected] = useState<Record<string, boolean>>({});
   const [bulkRemoving, setBulkRemoving] = useState(false);
   // Bulk removal state for course-level students
   const [bulkCourseMode, setBulkCourseMode] = useState(false);
-  const [bulkCourseSelected, setBulkCourseSelected] = useState<Record<string, boolean>>({});
+  const [bulkCourseSelected, setBulkCourseSelected] = useState<
+    Record<string, boolean>
+  >({});
   const [bulkCourseRemoving, setBulkCourseRemoving] = useState(false);
 
   // Compute a final grade to display in the sidebar.
@@ -816,20 +892,6 @@ export default function TeacherPanel() {
         ? prev.filter((id) => id !== studentId)
         : [...prev, studentId]
     );
-  };
-
-  // Select all students
-  const selectAllStudents = () => {
-    if (selectedCourse?.students) {
-      setSelectedStudentsForPublish(
-        selectedCourse.students.map((s: any) => s._id)
-      );
-    }
-  };
-
-  // Deselect all students
-  const deselectAllStudents = () => {
-    setSelectedStudentsForPublish([]);
   };
 
   async function publishToStudent() {
@@ -1778,6 +1840,8 @@ export default function TeacherPanel() {
                         <option>Unidad 1</option>
                         <option>Unidad 2</option>
                         <option>Unidad 3</option>
+                        <option>Unidad 4</option>
+                        <option>Unidad 5</option>
                       </select>
                     </div>
 
@@ -2125,16 +2189,16 @@ export default function TeacherPanel() {
                         )}
                     </div>
 
-                    {/* Current students list */}
+                    {/* Current students list - Organized by sections */}
                     <div className="current-students-section">
                       <h4>
                         Estudiantes Inscritos (
                         {selectedCourse.students?.length || 0})
                       </h4>
-                      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                         <button
                           className="ghost"
-                          style={{ padding: '6px 12px', fontSize: 13 }}
+                          style={{ padding: "6px 12px", fontSize: 13 }}
                           onClick={() => {
                             if (bulkCourseMode) {
                               setBulkCourseMode(false);
@@ -2145,12 +2209,14 @@ export default function TeacherPanel() {
                             }
                           }}
                         >
-                          {bulkCourseMode ? 'Cancelar selección múltiple' : 'Eliminar varios'}
+                          {bulkCourseMode
+                            ? "Cancelar selección múltiple"
+                            : "Eliminar varios"}
                         </button>
                         {bulkCourseMode && (
                           <button
                             className="ghost"
-                            style={{ padding: '6px 12px', fontSize: 13 }}
+                            style={{ padding: "6px 12px", fontSize: 13 }}
                             onClick={() => setBulkCourseSelected({})}
                             disabled={bulkCourseRemoving}
                           >
@@ -2160,16 +2226,126 @@ export default function TeacherPanel() {
                       </div>
                       {selectedCourse.students &&
                       selectedCourse.students.length > 0 ? (
-                        <div
-                          style={{
-                            marginTop: 12,
-                            border: "1px solid var(--border)",
-                            borderRadius: "6px",
-                          }}
-                        >
-                          {selectedCourse.students
-                            .slice()
-                            .sort((a: any, b: any) => {
+                        <>
+                          {/* Group students by section */}
+                          {(() => {
+                            const sections = selectedCourse.sections || [];
+                            const hasSections = sections.length > 0;
+
+                            if (!hasSections) {
+                              // No sections defined - show all students in one list
+                              const sortedStudents = selectedCourse.students
+                                .slice()
+                                .sort((a: any, b: any) => {
+                                  const aLast = (
+                                    a.apellido || ""
+                                  ).toLowerCase();
+                                  const bLast = (
+                                    b.apellido || ""
+                                  ).toLowerCase();
+                                  if (aLast < bLast) return -1;
+                                  if (aLast > bLast) return 1;
+                                  const aFirst = (a.nombre || "").toLowerCase();
+                                  const bFirst = (b.nombre || "").toLowerCase();
+                                  if (aFirst < bFirst) return -1;
+                                  if (aFirst > bFirst) return 1;
+                                  return 0;
+                                });
+
+                              return (
+                                <div
+                                  style={{
+                                    marginTop: 12,
+                                    border: "1px solid var(--border)",
+                                    borderRadius: "6px",
+                                  }}
+                                >
+                                  {sortedStudents.map(
+                                    (student: any, idx: number) => (
+                                      <StudentRow
+                                        key={student._id || idx}
+                                        student={student}
+                                        isLast={
+                                          idx === sortedStudents.length - 1
+                                        }
+                                        bulkCourseMode={bulkCourseMode}
+                                        bulkCourseSelected={bulkCourseSelected}
+                                        setBulkCourseSelected={
+                                          setBulkCourseSelected
+                                        }
+                                        removeStudentFromCourse={
+                                          removeStudentFromCourse
+                                        }
+                                      />
+                                    )
+                                  )}
+                                </div>
+                              );
+                            }
+
+                            // Group students by section
+                            const studentsBySection: Record<string, any[]> = {};
+                            const studentsWithoutSection: any[] = [];
+
+                            sections.forEach((section: any) => {
+                              studentsBySection[section.code] = [];
+                            });
+
+                            selectedCourse.students.forEach((student: any) => {
+                              const studentSections = sections.filter(
+                                (section: any) =>
+                                  (section.students || []).some(
+                                    (s: any) =>
+                                      String(s._id || s) === String(student._id)
+                                  )
+                              );
+
+                              if (studentSections.length === 0) {
+                                studentsWithoutSection.push(student);
+                              } else {
+                                studentSections.forEach((section: any) => {
+                                  if (
+                                    !studentsBySection[section.code].some(
+                                      (s: any) =>
+                                        String(s._id) === String(student._id)
+                                    )
+                                  ) {
+                                    studentsBySection[section.code].push(
+                                      student
+                                    );
+                                  }
+                                });
+                              }
+                            });
+
+                            // Sort students within each section
+                            Object.keys(studentsBySection).forEach(
+                              (sectionCode) => {
+                                studentsBySection[sectionCode].sort(
+                                  (a: any, b: any) => {
+                                    const aLast = (
+                                      a.apellido || ""
+                                    ).toLowerCase();
+                                    const bLast = (
+                                      b.apellido || ""
+                                    ).toLowerCase();
+                                    if (aLast < bLast) return -1;
+                                    if (aLast > bLast) return 1;
+                                    const aFirst = (
+                                      a.nombre || ""
+                                    ).toLowerCase();
+                                    const bFirst = (
+                                      b.nombre || ""
+                                    ).toLowerCase();
+                                    if (aFirst < bFirst) return -1;
+                                    if (aFirst > bFirst) return 1;
+                                    return 0;
+                                  }
+                                );
+                              }
+                            );
+
+                            studentsWithoutSection.sort((a: any, b: any) => {
                               const aLast = (a.apellido || "").toLowerCase();
                               const bLast = (b.apellido || "").toLowerCase();
                               if (aLast < bLast) return -1;
@@ -2179,64 +2355,149 @@ export default function TeacherPanel() {
                               if (aFirst < bFirst) return -1;
                               if (aFirst > bFirst) return 1;
                               return 0;
-                            })
-                            .map((student: any, idx: number) => (
-                              <div
-                                key={student._id || idx}
-                                style={{
-                                  padding: "12px",
-                                  borderBottom:
-                                    idx < selectedCourse.students.length - 1
-                                      ? "1px solid var(--border)"
-                                      : "none",
-                                  display: "flex",
-                                  justifyContent: "space-between",
-                                  alignItems: "center",
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                  {bulkCourseMode && (
-                                    <input
-                                      type="checkbox"
-                                      checked={!!bulkCourseSelected[student._id]}
-                                      onChange={(e) => {
-                                        setBulkCourseSelected((prev) => ({
-                                          ...prev,
-                                          [student._id]: e.target.checked,
-                                        }));
-                                      }}
-                                    />
-                                  )}
-                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: 600 }}>
-                                      {student.nombre} {student.apellido}
-                                    </span>
-                                    <span
+                            });
+
+                            return (
+                              <>
+                                {sections.map((section: any) => {
+                                  const sectionStudents =
+                                    studentsBySection[section.code] || [];
+                                  if (sectionStudents.length === 0) return null;
+
+                                  return (
+                                    <div
+                                      key={section.code}
+                                      style={{ marginBottom: 24 }}
+                                    >
+                                      <div
+                                        style={{
+                                          padding: "8px 12px",
+                                          background:
+                                            "var(--primary-light, #fac105b6)",
+                                          borderRadius: "6px 6px 0 0",
+                                          fontWeight: 600,
+                                          fontSize: 14,
+                                          display: "flex",
+                                          justifyContent: "space-between",
+                                          alignItems: "center",
+                                          color: "var(--text-dark)",
+                                        }}
+                                      >
+                                        <span>
+                                          Sección {section.code} -{" "}
+                                          {section.name}
+                                        </span>
+                                        <span
+                                          style={{
+                                            fontWeight: 400,
+                                            fontSize: 13,
+                                          }}
+                                        >
+                                          {sectionStudents.length} estudiante
+                                          {sectionStudents.length !== 1
+                                            ? "s"
+                                            : ""}
+                                        </span>
+                                      </div>
+                                      <div
+                                        style={{
+                                          border: "1px solid var(--border)",
+                                          borderTop: "none",
+                                          borderRadius: "0 0 6px 6px",
+                                        }}
+                                      >
+                                        {sectionStudents.map(
+                                          (student: any, idx: number) => (
+                                            <StudentRow
+                                              key={student._id || idx}
+                                              student={student}
+                                              isLast={
+                                                idx ===
+                                                sectionStudents.length - 1
+                                              }
+                                              bulkCourseMode={bulkCourseMode}
+                                              bulkCourseSelected={
+                                                bulkCourseSelected
+                                              }
+                                              setBulkCourseSelected={
+                                                setBulkCourseSelected
+                                              }
+                                              removeStudentFromCourse={
+                                                removeStudentFromCourse
+                                              }
+                                            />
+                                          )
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+
+                                {studentsWithoutSection.length > 0 && (
+                                  <div style={{ marginBottom: 24 }}>
+                                    <div
                                       style={{
-                                        fontSize: 13,
-                                        color: 'var(--text-light)',
-                                        marginTop: 2,
+                                        padding: "8px 12px",
+                                        background: "var(--surface, #f3f4f6)",
+                                        borderRadius: "6px 6px 0 0",
+                                        fontWeight: 600,
+                                        fontSize: 14,
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        alignItems: "center",
+                                        color: "var(--text-light)",
                                       }}
                                     >
-                                      {student.correo} {student.rut && `| RUT: ${student.rut}`}
-                                    </span>
+                                      <span>Sin Sección Asignada</span>
+                                      <span
+                                        style={{
+                                          fontWeight: 400,
+                                          fontSize: 13,
+                                        }}
+                                      >
+                                        {studentsWithoutSection.length}{" "}
+                                        estudiante
+                                        {studentsWithoutSection.length !== 1
+                                          ? "s"
+                                          : ""}
+                                      </span>
+                                    </div>
+                                    <div
+                                      style={{
+                                        border: "1px solid var(--border)",
+                                        borderTop: "none",
+                                        borderRadius: "0 0 6px 6px",
+                                      }}
+                                    >
+                                      {studentsWithoutSection.map(
+                                        (student: any, idx: number) => (
+                                          <StudentRow
+                                            key={student._id || idx}
+                                            student={student}
+                                            isLast={
+                                              idx ===
+                                              studentsWithoutSection.length - 1
+                                            }
+                                            bulkCourseMode={bulkCourseMode}
+                                            bulkCourseSelected={
+                                              bulkCourseSelected
+                                            }
+                                            setBulkCourseSelected={
+                                              setBulkCourseSelected
+                                            }
+                                            removeStudentFromCourse={
+                                              removeStudentFromCourse
+                                            }
+                                          />
+                                        )
+                                      )}
+                                    </div>
                                   </div>
-                                </div>
-                                <button
-                                  className="ghost"
-                                  disabled={bulkCourseMode}
-                                  onClick={() => removeStudentFromCourse(student._id)}
-                                  style={{
-                                    padding: '6px 12px',
-                                    fontSize: '13px',
-                                    color: 'var(--error-color, #ef4444)',
-                                  }}
-                                >
-                                  Remover
-                                </button>
-                              </div>
-                            ))}
-                        </div>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </>
                       ) : (
                         <div
                           style={{
@@ -2256,51 +2517,82 @@ export default function TeacherPanel() {
                           style={{
                             marginTop: 12,
                             padding: 12,
-                            border: '1px solid var(--border)',
+                            border: "1px solid var(--border)",
                             borderRadius: 8,
-                            background: 'var(--surface)',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
+                            background: "var(--surface)",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
                             gap: 12,
                           }}
                         >
                           <div style={{ fontSize: 13 }}>
-                            Seleccionados: {Object.values(bulkCourseSelected).filter(Boolean).length}
+                            Seleccionados:{" "}
+                            {
+                              Object.values(bulkCourseSelected).filter(Boolean)
+                                .length
+                            }
                           </div>
                           <button
                             className="primary"
-                            disabled={bulkCourseRemoving || Object.values(bulkCourseSelected).filter(Boolean).length === 0}
+                            disabled={
+                              bulkCourseRemoving ||
+                              Object.values(bulkCourseSelected).filter(Boolean)
+                                .length === 0
+                            }
                             onClick={async () => {
-                              const ids = Object.entries(bulkCourseSelected).filter(([_, v]) => v).map(([id]) => id);
+                              const ids = Object.entries(bulkCourseSelected)
+                                .filter(([_, v]) => v)
+                                .map(([id]) => id);
                               if (ids.length === 0) return;
-                              if (!confirm(`¿Eliminar ${ids.length} estudiantes del curso (y borrar usuarios en dev)?`)) return;
+                              if (
+                                !confirm(
+                                  `¿Eliminar ${ids.length} estudiantes del curso (y borrar usuarios en dev)?`
+                                )
+                              )
+                                return;
                               setBulkCourseRemoving(true);
                               try {
-                                const token = localStorage.getItem('token') || '';
-                                const resp = await fetch(`http://localhost:4000/api/courses/${selectedCourse._id}/students/bulk-remove`, {
-                                  method: 'POST',
-                                  headers: {
-                                    'Content-Type': 'application/json',
-                                    Authorization: `Bearer ${token}`,
-                                  },
-                                  body: JSON.stringify({ studentIds: ids }),
-                                });
+                                const token =
+                                  localStorage.getItem("token") || "";
+                                const resp = await fetch(
+                                  `http://localhost:4000/api/courses/${selectedCourse._id}/students/bulk-remove`,
+                                  {
+                                    method: "POST",
+                                    headers: {
+                                      "Content-Type": "application/json",
+                                      Authorization: `Bearer ${token}`,
+                                    },
+                                    body: JSON.stringify({ studentIds: ids }),
+                                  }
+                                );
                                 const data = await resp.json();
-                                if (!resp.ok) throw new Error(data.message || 'Error en eliminación múltiple curso');
+                                if (!resp.ok)
+                                  throw new Error(
+                                    data.message ||
+                                      "Error en eliminación múltiple curso"
+                                  );
                                 setSelectedCourse(data.course);
-                                setCourses((prev) => prev.map((c) => c._id === data.course._id ? data.course : c));
+                                setCourses((prev) =>
+                                  prev.map((c) =>
+                                    c._id === data.course._id ? data.course : c
+                                  )
+                                );
                                 alert(`Removidos del curso: ${data.removed}`);
                                 setBulkCourseSelected({});
                                 setBulkCourseMode(false);
                               } catch (err: any) {
-                                alert(err.message || 'Error al remover múltiples');
+                                alert(
+                                  err.message || "Error al remover múltiples"
+                                );
                               } finally {
                                 setBulkCourseRemoving(false);
                               }
                             }}
                           >
-                            {bulkCourseRemoving ? 'Eliminando...' : 'Remover seleccionados'}
+                            {bulkCourseRemoving
+                              ? "Eliminando..."
+                              : "Remover seleccionados"}
                           </button>
                         </div>
                       )}
@@ -2799,301 +3091,589 @@ export default function TeacherPanel() {
             setModalOpenMode(null);
           }}
         >
-          <div className="modal scale-in" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="modal-close-btn"
-              onClick={async () => {
-                // Reload course BEFORE closing to get fresh data
-                await reloadCourse();
-                setModalOpen(false);
-                setModalOpenMode(null);
-                setModalMaterial(null);
+          <div
+            className="modal scale-in"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              display: "flex",
+              flexDirection: "row",
+              gap: "20px",
+              maxWidth: "95vw",
+              maxHeight: "90vh",
+              width: "1400px",
+              padding: 0,
+            }}
+          >
+            {/* Main content area - Left panel */}
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                minWidth: 0,
+                backgroundColor: "var(--card-bg)",
+                borderRadius: "12px",
+                padding: "24px",
+                overflow: "hidden",
               }}
-              aria-label="Cerrar"
             >
-              ×
-            </button>
+              <button
+                className="modal-close-btn"
+                onClick={async () => {
+                  // Reload course BEFORE closing to get fresh data
+                  await reloadCourse();
+                  setModalOpen(false);
+                  setModalOpenMode(null);
+                  setModalMaterial(null);
+                }}
+                aria-label="Cerrar"
+              >
+                ×
+              </button>
 
-            <h3>Análisis AI</h3>
+              <h3>Análisis AI</h3>
 
-            <div style={{ marginTop: 20 }}>
-              {modalContent ? (
-                <div>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "flex-end",
-                      gap: 8,
-                    }}
-                  >
-                    <button
-                      className="btn-link"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowRubricDetails((s) => !s);
+              <div style={{ marginTop: 20, flex: 1, overflow: "auto" }}>
+                {modalContent ? (
+                  <div>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "flex-end",
+                        gap: 8,
                       }}
                     >
-                      {showRubricDetails
-                        ? "Ocultar desglose"
-                        : "Mostrar desglose"}
-                    </button>
-                    {/* Debug toggle removed */}
-                    {/* Botón Mostrar/Ocultar contexto removido (solo resultados) */}
-                    {/* Context management buttons */}
-                    {!(
-                      modalMaterial &&
-                      modalMaterial.aiResult &&
-                      modalMaterial.aiResult.parsed &&
-                      typeof modalMaterial.aiResult.parsed.finalScore ===
-                        "number"
-                    ) && (
                       <button
                         className="btn-link"
                         onClick={(e) => {
                           e.stopPropagation();
-                          runContextExtractForModal();
+                          setShowRubricDetails((s) => !s);
                         }}
                       >
-                        {contextLoading ? "Extrayendo..." : "Extraer contexto"}
+                        {showRubricDetails
+                          ? "Ocultar desglose"
+                          : "Mostrar desglose"}
                       </button>
-                    )}
-                    <button
-                      className="btn-link"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        // Try to load edited JSON from whichever context is available:
-                        // 1) modalContent.context.parsed (recent extraction)
-                        // 2) modalContent.contextApproved.context (approved by teacher)
-                        // 3) modalMaterial.aiResult.contextApproved.context (fallback)
-                        try {
-                          let candidate: any = null;
-                          if (
-                            modalContent &&
-                            modalContent.context &&
-                            modalContent.context.parsed
-                          ) {
-                            candidate = modalContent.context.parsed;
-                          } else if (
-                            modalContent &&
-                            modalContent.contextApproved &&
-                            modalContent.contextApproved.context
-                          ) {
-                            candidate = modalContent.contextApproved.context;
-                          } else if (
-                            modalMaterial &&
-                            modalMaterial.aiResult &&
-                            modalMaterial.aiResult.contextApproved &&
-                            modalMaterial.aiResult.contextApproved.context
-                          ) {
-                            candidate =
-                              modalMaterial.aiResult.contextApproved.context;
-                          }
-                          if (candidate) {
-                            setEditedContextJson(
-                              JSON.stringify(candidate, null, 2)
-                            );
-                          } else {
-                            // nothing available to edit
+                      {/* Debug toggle removed */}
+                      {/* Botón Mostrar/Ocultar contexto removido (solo resultados) */}
+                      {/* Context management buttons */}
+                      {!(
+                        modalMaterial &&
+                        modalMaterial.aiResult &&
+                        modalMaterial.aiResult.parsed &&
+                        typeof modalMaterial.aiResult.parsed.finalScore ===
+                          "number"
+                      ) && (
+                        <button
+                          className="btn-link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            runContextExtractForModal();
+                          }}
+                        >
+                          {contextLoading
+                            ? "Extrayendo..."
+                            : "Extraer contexto"}
+                        </button>
+                      )}
+                      <button
+                        className="btn-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          // Try to load edited JSON from whichever context is available:
+                          // 1) modalContent.context.parsed (recent extraction)
+                          // 2) modalContent.contextApproved.context (approved by teacher)
+                          // 3) modalMaterial.aiResult.contextApproved.context (fallback)
+                          try {
+                            let candidate: any = null;
+                            if (
+                              modalContent &&
+                              modalContent.context &&
+                              modalContent.context.parsed
+                            ) {
+                              candidate = modalContent.context.parsed;
+                            } else if (
+                              modalContent &&
+                              modalContent.contextApproved &&
+                              modalContent.contextApproved.context
+                            ) {
+                              candidate = modalContent.contextApproved.context;
+                            } else if (
+                              modalMaterial &&
+                              modalMaterial.aiResult &&
+                              modalMaterial.aiResult.contextApproved &&
+                              modalMaterial.aiResult.contextApproved.context
+                            ) {
+                              candidate =
+                                modalMaterial.aiResult.contextApproved.context;
+                            }
+                            if (candidate) {
+                              setEditedContextJson(
+                                JSON.stringify(candidate, null, 2)
+                              );
+                            } else {
+                              // nothing available to edit
+                              setEditedContextJson("");
+                            }
+                          } catch (err) {
                             setEditedContextJson("");
                           }
-                        } catch (err) {
-                          setEditedContextJson("");
-                        }
-                      }}
-                    >
-                      Editar contexto
-                    </button>
-                    <button
-                      className="btn-link"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openOverrideEditor();
-                      }}
-                    >
-                      Editar nota/feedback
-                    </button>
-                    {/* Rubric management within analysis modal */}
-                    {!modalMaterial?.aiResult?.rubricApproved && (
-                      <>
-                        <button
-                          className="btn-link"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            runRubricParseForModal();
-                          }}
-                        >
-                          {rubricParsing ? "Parseando..." : "Parsear rúbrica"}
-                        </button>
-                        <button
-                          className="btn-link"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            approveRubricForModal();
-                          }}
-                          disabled={approvingRubric}
-                        >
-                          {approvingRubric ? "Aprobando..." : "Aprobar rúbrica"}
-                        </button>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Context preview / edit area */}
-                  {modalContent &&
-                    (modalContent.context || modalContent.contextApproved) && (
-                      <div className="modal-section" style={{ marginTop: 12 }}>
-                        <strong>Contexto extraído</strong>
-                        <div style={{ marginTop: 8 }}>
-                          <div
-                            style={{ fontSize: 13, color: "var(--text-light)" }}
+                        }}
+                      >
+                        Editar contexto
+                      </button>
+                      <button
+                        className="btn-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openOverrideEditor();
+                        }}
+                      >
+                        Editar nota/feedback
+                      </button>
+                      {/* Rubric management within analysis modal */}
+                      {!modalMaterial?.aiResult?.rubricApproved && (
+                        <>
+                          <button
+                            className="btn-link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              runRubricParseForModal();
+                            }}
                           >
-                            Confianza:{" "}
-                            <strong>
-                              {(modalContent.context &&
-                                modalContent.context.parsed &&
-                                (modalContent.context.parsed.confidence ??
-                                  modalContent.context.parsed?.extractedContent
-                                    ?.confidence)) ??
-                                (modalContent.context &&
-                                  modalContent.context.confidence) ??
-                                "-"}
-                            </strong>
-                          </div>
+                            {rubricParsing ? "Parseando..." : "Parsear rúbrica"}
+                          </button>
+                          <button
+                            className="btn-link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              approveRubricForModal();
+                            }}
+                            disabled={approvingRubric}
+                          >
+                            {approvingRubric
+                              ? "Aprobando..."
+                              : "Aprobar rúbrica"}
+                          </button>
+                        </>
+                      )}
+                    </div>
 
-                          {/* If extractor returns extractedContent, render it */}
-                          {modalContent.context &&
-                            modalContent.context.parsed &&
-                            modalContent.context.parsed.extractedContent && (
-                              <div style={{ marginTop: 8 }}>
-                                <div style={{ fontSize: 13, fontWeight: 600 }}>
-                                  Resumen de contenido
-                                </div>
-                                <div style={{ marginTop: 6, fontSize: 13 }}>
-                                  {
-                                    modalContent.context.parsed.extractedContent
-                                      .summary
-                                  }
-                                </div>
-
-                                {Array.isArray(
-                                  modalContent.context.parsed.extractedContent
-                                    .mainClaims
-                                ) && (
-                                  <div style={{ marginTop: 8 }}>
-                                    <div
-                                      style={{ fontSize: 13, fontWeight: 600 }}
-                                    >
-                                      Afirmaciones principales
-                                    </div>
-                                    <ul>
-                                      {modalContent.context.parsed.extractedContent.mainClaims.map(
-                                        (c: any, i: number) => (
-                                          <li key={i} style={{ fontSize: 13 }}>
-                                            {c}
-                                          </li>
-                                        )
-                                      )}
-                                    </ul>
-                                  </div>
-                                )}
-
-                                {Array.isArray(
-                                  modalContent.context.parsed.extractedContent
-                                    .keyData
-                                ) && (
-                                  <div style={{ marginTop: 8 }}>
-                                    <div
-                                      style={{ fontSize: 13, fontWeight: 600 }}
-                                    >
-                                      Datos clave
-                                    </div>
-                                    <ul>
-                                      {modalContent.context.parsed.extractedContent.keyData.map(
-                                        (d: any, i: number) => (
-                                          <li key={i} style={{ fontSize: 13 }}>
-                                            {d}
-                                          </li>
-                                        )
-                                      )}
-                                    </ul>
-                                  </div>
-                                )}
-
-                                {Array.isArray(
-                                  modalContent.context.parsed.extractedContent
-                                    .notableQuotes
-                                ) && (
-                                  <div style={{ marginTop: 8 }}>
-                                    <div
-                                      style={{ fontSize: 13, fontWeight: 600 }}
-                                    >
-                                      Citas relevantes
-                                    </div>
-                                    <ul>
-                                      {modalContent.context.parsed.extractedContent.notableQuotes.map(
-                                        (q: any, i: number) => (
-                                          <li key={i} style={{ fontSize: 13 }}>
-                                            <em>{q}</em>
-                                          </li>
-                                        )
-                                      )}
-                                    </ul>
-                                  </div>
-                                )}
-
-                                {modalContent.context.parsed.extractedContent
-                                  .structure && (
-                                  <div style={{ marginTop: 8, fontSize: 13 }}>
-                                    <div
-                                      style={{ fontSize: 13, fontWeight: 600 }}
-                                    >
-                                      Estructura del documento
-                                    </div>
-                                    <div style={{ marginTop: 6 }}>
-                                      {
-                                        modalContent.context.parsed
-                                          .extractedContent.structure
-                                      }
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                          {/* Backward-compatible: if old detectedCriteria exists, show it */}
-                          {modalContent.context &&
-                            modalContent.context.parsed &&
-                            modalContent.context.parsed.detectedCriteria && (
-                              <div style={{ marginTop: 8 }}>
-                                <div style={{ fontSize: 13, fontWeight: 600 }}>
-                                  Criterios detectados (antiguo)
-                                </div>
-                                <ul>
-                                  {modalContent.context.parsed.detectedCriteria.map(
-                                    (c: any, i: number) => (
-                                      <li key={i} style={{ fontSize: 13 }}>
-                                        {c.fullName || c.code}
-                                      </li>
-                                    )
-                                  )}
-                                </ul>
-                              </div>
-                            )}
-
+                    {/* Context preview / edit area */}
+                    {modalContent &&
+                      (modalContent.context ||
+                        modalContent.contextApproved) && (
+                        <div
+                          className="modal-section"
+                          style={{ marginTop: 12 }}
+                        >
+                          <strong>Contexto extraído</strong>
                           <div style={{ marginTop: 8 }}>
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>
-                              Editor de contexto (JSON)
+                            <div
+                              style={{
+                                fontSize: 13,
+                                color: "var(--text-light)",
+                              }}
+                            >
+                              Confianza:{" "}
+                              <strong>
+                                {(modalContent.context &&
+                                  modalContent.context.parsed &&
+                                  (modalContent.context.parsed.confidence ??
+                                    modalContent.context.parsed
+                                      ?.extractedContent?.confidence)) ??
+                                  (modalContent.context &&
+                                    modalContent.context.confidence) ??
+                                  "-"}
+                              </strong>
                             </div>
-                            <textarea
-                              value={editedContextJson}
+
+                            {/* If extractor returns extractedContent, render it */}
+                            {modalContent.context &&
+                              modalContent.context.parsed &&
+                              modalContent.context.parsed.extractedContent && (
+                                <div style={{ marginTop: 8 }}>
+                                  <div
+                                    style={{ fontSize: 13, fontWeight: 600 }}
+                                  >
+                                    Resumen de contenido
+                                  </div>
+                                  <div style={{ marginTop: 6, fontSize: 13 }}>
+                                    {
+                                      modalContent.context.parsed
+                                        .extractedContent.summary
+                                    }
+                                  </div>
+
+                                  {Array.isArray(
+                                    modalContent.context.parsed.extractedContent
+                                      .mainClaims
+                                  ) && (
+                                    <div style={{ marginTop: 8 }}>
+                                      <div
+                                        style={{
+                                          fontSize: 13,
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        Afirmaciones principales
+                                      </div>
+                                      <ul>
+                                        {modalContent.context.parsed.extractedContent.mainClaims.map(
+                                          (c: any, i: number) => (
+                                            <li
+                                              key={i}
+                                              style={{ fontSize: 13 }}
+                                            >
+                                              {c}
+                                            </li>
+                                          )
+                                        )}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {Array.isArray(
+                                    modalContent.context.parsed.extractedContent
+                                      .keyData
+                                  ) && (
+                                    <div style={{ marginTop: 8 }}>
+                                      <div
+                                        style={{
+                                          fontSize: 13,
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        Datos clave
+                                      </div>
+                                      <ul>
+                                        {modalContent.context.parsed.extractedContent.keyData.map(
+                                          (d: any, i: number) => (
+                                            <li
+                                              key={i}
+                                              style={{ fontSize: 13 }}
+                                            >
+                                              {d}
+                                            </li>
+                                          )
+                                        )}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {Array.isArray(
+                                    modalContent.context.parsed.extractedContent
+                                      .notableQuotes
+                                  ) && (
+                                    <div style={{ marginTop: 8 }}>
+                                      <div
+                                        style={{
+                                          fontSize: 13,
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        Citas relevantes
+                                      </div>
+                                      <ul>
+                                        {modalContent.context.parsed.extractedContent.notableQuotes.map(
+                                          (q: any, i: number) => (
+                                            <li
+                                              key={i}
+                                              style={{ fontSize: 13 }}
+                                            >
+                                              <em>{q}</em>
+                                            </li>
+                                          )
+                                        )}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {modalContent.context.parsed.extractedContent
+                                    .structure && (
+                                    <div style={{ marginTop: 8, fontSize: 13 }}>
+                                      <div
+                                        style={{
+                                          fontSize: 13,
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        Estructura del documento
+                                      </div>
+                                      <div style={{ marginTop: 6 }}>
+                                        {
+                                          modalContent.context.parsed
+                                            .extractedContent.structure
+                                        }
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                            {/* Backward-compatible: if old detectedCriteria exists, show it */}
+                            {modalContent.context &&
+                              modalContent.context.parsed &&
+                              modalContent.context.parsed.detectedCriteria && (
+                                <div style={{ marginTop: 8 }}>
+                                  <div
+                                    style={{ fontSize: 13, fontWeight: 600 }}
+                                  >
+                                    Criterios detectados (antiguo)
+                                  </div>
+                                  <ul>
+                                    {modalContent.context.parsed.detectedCriteria.map(
+                                      (c: any, i: number) => (
+                                        <li key={i} style={{ fontSize: 13 }}>
+                                          {c.fullName || c.code}
+                                        </li>
+                                      )
+                                    )}
+                                  </ul>
+                                </div>
+                              )}
+
+                            <div style={{ marginTop: 8 }}>
+                              <div style={{ fontSize: 13, fontWeight: 600 }}>
+                                Editor de contexto (JSON)
+                              </div>
+                              <textarea
+                                value={editedContextJson}
+                                onChange={(e) =>
+                                  setEditedContextJson(e.target.value)
+                                }
+                                placeholder="Edite el JSON del contexto detectado aquí..."
+                                style={{
+                                  width: "100%",
+                                  minHeight: 120,
+                                  marginTop: 6,
+                                }}
+                              />
+                            </div>
+
+                            <div
+                              style={{ display: "flex", gap: 8, marginTop: 8 }}
+                            >
+                              <button
+                                className="primary"
+                                onClick={() => approveContextForModal(false)}
+                                disabled={approving}
+                              >
+                                {approving
+                                  ? "Aprobando..."
+                                  : "Aprobar (usar extraído)"}
+                              </button>
+                              <button
+                                className="primary"
+                                onClick={() => approveContextForModal(true)}
+                                disabled={approving || !editedContextJson}
+                              >
+                                {approving
+                                  ? "Aprobando..."
+                                  : "Aprobar (usar editado)"}
+                              </button>
+                              <button
+                                className="secondary"
+                                onClick={() => startFinalEvaluationForModal()}
+                                disabled={
+                                  startingEval ||
+                                  !(
+                                    modalContent &&
+                                    (modalContent.contextApproved ||
+                                      modalContent.context)
+                                  )
+                                }
+                              >
+                                {startingEval
+                                  ? "Iniciando..."
+                                  : "Iniciar evaluación final"}
+                              </button>
+                            </div>
+                            {/* Visualización del contexto removida (solo resultados) */}
+                          </div>
+                        </div>
+                      )}
+
+                    {/* Override editor modal */}
+                    {editingOverride && (
+                      <div className="modal-section" style={{ marginTop: 16 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            marginBottom: 12,
+                          }}
+                        >
+                          <h3>Editar nota y feedback</h3>
+                          <button
+                            className="btn-link"
+                            onClick={() => setEditingOverride(false)}
+                            style={{ fontSize: 20, padding: 0 }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 12,
+                          }}
+                        >
+                          <div>
+                            <label
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                display: "block",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Nota final (1.0 - 7.0)
+                            </label>
+                            <input
+                              type="number"
+                              min="1.0"
+                              max="7.0"
+                              step="0.1"
+                              value={overrideFinalScore}
                               onChange={(e) =>
-                                setEditedContextJson(e.target.value)
+                                setOverrideFinalScore(e.target.value)
                               }
-                              placeholder="Edite el JSON del contexto detectado aquí..."
                               style={{
                                 width: "100%",
-                                minHeight: 120,
-                                marginTop: 6,
+                                padding: 8,
+                                fontSize: 14,
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                display: "block",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Resumen
+                            </label>
+                            <textarea
+                              value={overrideSummary}
+                              onChange={(e) =>
+                                setOverrideSummary(e.target.value)
+                              }
+                              rows={3}
+                              style={{
+                                width: "100%",
+                                padding: 8,
+                                fontSize: 14,
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                display: "block",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Fortalezas (una por línea)
+                            </label>
+                            <textarea
+                              value={overrideStrengths}
+                              onChange={(e) =>
+                                setOverrideStrengths(e.target.value)
+                              }
+                              rows={3}
+                              placeholder="Fortaleza 1&#10;Fortaleza 2&#10;Fortaleza 3"
+                              style={{
+                                width: "100%",
+                                padding: 8,
+                                fontSize: 14,
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                display: "block",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Debilidades (una por línea)
+                            </label>
+                            <textarea
+                              value={overrideWeaknesses}
+                              onChange={(e) =>
+                                setOverrideWeaknesses(e.target.value)
+                              }
+                              rows={3}
+                              placeholder="Debilidad 1&#10;Debilidad 2&#10;Debilidad 3"
+                              style={{
+                                width: "100%",
+                                padding: 8,
+                                fontSize: 14,
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                display: "block",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Sugerencias de mejora (una por línea)
+                            </label>
+                            <textarea
+                              value={overrideSuggestions}
+                              onChange={(e) =>
+                                setOverrideSuggestions(e.target.value)
+                              }
+                              rows={3}
+                              placeholder="Sugerencia 1&#10;Sugerencia 2&#10;Sugerencia 3"
+                              style={{
+                                width: "100%",
+                                padding: 8,
+                                fontSize: 14,
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                display: "block",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Comentario general
+                            </label>
+                            <textarea
+                              value={overrideFeedback}
+                              onChange={(e) =>
+                                setOverrideFeedback(e.target.value)
+                              }
+                              rows={4}
+                              style={{
+                                width: "100%",
+                                padding: 8,
+                                fontSize: 14,
                               }}
                             />
                           </div>
@@ -3102,276 +3682,175 @@ export default function TeacherPanel() {
                             style={{ display: "flex", gap: 8, marginTop: 8 }}
                           >
                             <button
-                              className="primary"
-                              onClick={() => approveContextForModal(false)}
-                              disabled={approving}
+                              className="btn-primary"
+                              onClick={saveTeacherOverride}
+                              disabled={savingOverride}
+                              style={{ flex: 1, padding: 10 }}
                             >
-                              {approving
-                                ? "Aprobando..."
-                                : "Aprobar (usar extraído)"}
+                              {savingOverride
+                                ? "Guardando..."
+                                : "Guardar cambios"}
                             </button>
                             <button
-                              className="primary"
-                              onClick={() => approveContextForModal(true)}
-                              disabled={approving || !editedContextJson}
+                              className="btn-secondary"
+                              onClick={() => setEditingOverride(false)}
+                              style={{ flex: 1, padding: 10 }}
                             >
-                              {approving
-                                ? "Aprobando..."
-                                : "Aprobar (usar editado)"}
-                            </button>
-                            <button
-                              className="secondary"
-                              onClick={() => startFinalEvaluationForModal()}
-                              disabled={
-                                startingEval ||
-                                !(
-                                  modalContent &&
-                                  (modalContent.contextApproved ||
-                                    modalContent.context)
-                                )
-                              }
-                            >
-                              {startingEval
-                                ? "Iniciando..."
-                                : "Iniciar evaluación final"}
+                              Cancelar
                             </button>
                           </div>
-                          {/* Visualización del contexto removida (solo resultados) */}
                         </div>
                       </div>
                     )}
 
-                  {/* Override editor modal */}
-                  {editingOverride && (
-                    <div className="modal-section" style={{ marginTop: 16 }}>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          marginBottom: 12,
-                        }}
-                      >
-                        <h3>Editar nota y feedback</h3>
-                        <button
-                          className="btn-link"
-                          onClick={() => setEditingOverride(false)}
-                          style={{ fontSize: 20, padding: 0 }}
-                        >
-                          ✕
-                        </button>
-                      </div>
-
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 12,
-                        }}
-                      >
-                        <div>
-                          <label
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 600,
-                              display: "block",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Nota final (1.0 - 7.0)
-                          </label>
-                          <input
-                            type="number"
-                            min="1.0"
-                            max="7.0"
-                            step="0.1"
-                            value={overrideFinalScore}
-                            onChange={(e) =>
-                              setOverrideFinalScore(e.target.value)
-                            }
-                            style={{ width: "100%", padding: 8, fontSize: 14 }}
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 600,
-                              display: "block",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Resumen
-                          </label>
-                          <textarea
-                            value={overrideSummary}
-                            onChange={(e) => setOverrideSummary(e.target.value)}
-                            rows={3}
-                            style={{ width: "100%", padding: 8, fontSize: 14 }}
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 600,
-                              display: "block",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Fortalezas (una por línea)
-                          </label>
-                          <textarea
-                            value={overrideStrengths}
-                            onChange={(e) =>
-                              setOverrideStrengths(e.target.value)
-                            }
-                            rows={3}
-                            placeholder="Fortaleza 1&#10;Fortaleza 2&#10;Fortaleza 3"
-                            style={{ width: "100%", padding: 8, fontSize: 14 }}
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 600,
-                              display: "block",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Debilidades (una por línea)
-                          </label>
-                          <textarea
-                            value={overrideWeaknesses}
-                            onChange={(e) =>
-                              setOverrideWeaknesses(e.target.value)
-                            }
-                            rows={3}
-                            placeholder="Debilidad 1&#10;Debilidad 2&#10;Debilidad 3"
-                            style={{ width: "100%", padding: 8, fontSize: 14 }}
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 600,
-                              display: "block",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Sugerencias de mejora (una por línea)
-                          </label>
-                          <textarea
-                            value={overrideSuggestions}
-                            onChange={(e) =>
-                              setOverrideSuggestions(e.target.value)
-                            }
-                            rows={3}
-                            placeholder="Sugerencia 1&#10;Sugerencia 2&#10;Sugerencia 3"
-                            style={{ width: "100%", padding: 8, fontSize: 14 }}
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 600,
-                              display: "block",
-                              marginBottom: 4,
-                            }}
-                          >
-                            Comentario general
-                          </label>
-                          <textarea
-                            value={overrideFeedback}
-                            onChange={(e) =>
-                              setOverrideFeedback(e.target.value)
-                            }
-                            rows={4}
-                            style={{ width: "100%", padding: 8, fontSize: 14 }}
-                          />
-                        </div>
-
-                        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                          <button
-                            className="btn-primary"
-                            onClick={saveTeacherOverride}
-                            disabled={savingOverride}
-                            style={{ flex: 1, padding: 10 }}
-                          >
-                            {savingOverride
-                              ? "Guardando..."
-                              : "Guardar cambios"}
-                          </button>
-                          <button
-                            className="btn-secondary"
-                            onClick={() => setEditingOverride(false)}
-                            style={{ flex: 1, padding: 10 }}
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Two-column layout: main content + grade sidebar */}
-                  <div className="modal-body">
-                    {/* Main content column */}
-                    <div className="modal-main">
-                      {(modalMaterial?.teacherOverride?.summary ||
-                        modalContent.parsed?.summary) && (
-                        <div className="modal-section">
-                          <strong>Resumen</strong>
-                          {modalMaterial?.teacherOverride?.summary && (
+                    {/* Two-column layout: main content + grade sidebar */}
+                    <div className="modal-body">
+                      {/* Main content column */}
+                      <div className="modal-main">
+                        {(modalMaterial?.teacherOverride?.summary ||
+                          modalContent.parsed?.summary) && (
+                          <div className="modal-section">
+                            <strong>Resumen</strong>
+                            {modalMaterial?.teacherOverride?.summary && (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--accent)",
+                                  marginBottom: 4,
+                                }}
+                              >
+                                ✏️ Editado por docente
+                              </div>
+                            )}
                             <div
                               style={{
-                                fontSize: 12,
-                                color: "var(--accent)",
-                                marginBottom: 4,
+                                whiteSpace: "pre-wrap",
+                                lineHeight: 1.6,
+                                fontSize: 14,
                               }}
                             >
-                              ✏️ Editado por docente
+                              {modalMaterial?.teacherOverride?.summary ||
+                                modalContent.parsed.summary}
                             </div>
-                          )}
-                          <div
-                            style={{
-                              whiteSpace: "pre-wrap",
-                              lineHeight: 1.6,
-                              fontSize: 14,
-                            }}
-                          >
-                            {modalMaterial?.teacherOverride?.summary ||
-                              modalContent.parsed.summary}
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {(() => {
-                        const overrideArr = Array.isArray(
-                          modalMaterial?.teacherOverride?.strengths
-                        )
-                          ? modalMaterial?.teacherOverride?.strengths
-                          : [];
-                        const parsedArr = Array.isArray(
-                          modalContent.parsed?.strengths
-                        )
-                          ? modalContent.parsed?.strengths
-                          : [];
-                        const toShow =
-                          overrideArr.length > 0 ? overrideArr : parsedArr;
-                        if (toShow.length === 0) return null;
-                        return (
+                        {(() => {
+                          const overrideArr = Array.isArray(
+                            modalMaterial?.teacherOverride?.strengths
+                          )
+                            ? modalMaterial?.teacherOverride?.strengths
+                            : [];
+                          const parsedArr = Array.isArray(
+                            modalContent.parsed?.strengths
+                          )
+                            ? modalContent.parsed?.strengths
+                            : [];
+                          const toShow =
+                            overrideArr.length > 0 ? overrideArr : parsedArr;
+                          if (toShow.length === 0) return null;
+                          return (
+                            <div className="modal-section">
+                              <strong>Fortalezas</strong>
+                              {overrideArr.length > 0 && (
+                                <div
+                                  style={{
+                                    fontSize: 12,
+                                    color: "var(--accent)",
+                                    marginBottom: 4,
+                                  }}
+                                >
+                                  Editado por docente
+                                </div>
+                              )}
+                              <ul>
+                                {toShow.map((s: any, i: number) => (
+                                  <li key={i}>{s}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })()}
+
+                        {(() => {
+                          const overrideArr = Array.isArray(
+                            modalMaterial?.teacherOverride?.weaknesses
+                          )
+                            ? modalMaterial?.teacherOverride?.weaknesses
+                            : [];
+                          const parsedArr = Array.isArray(
+                            modalContent.parsed?.weaknesses
+                          )
+                            ? modalContent.parsed?.weaknesses
+                            : [];
+                          const toShow =
+                            overrideArr.length > 0 ? overrideArr : parsedArr;
+                          if (toShow.length === 0) return null;
+                          return (
+                            <div className="modal-section">
+                              <strong>Debilidades</strong>
+                              {overrideArr.length > 0 && (
+                                <div
+                                  style={{
+                                    fontSize: 12,
+                                    color: "var(--accent)",
+                                    marginBottom: 4,
+                                  }}
+                                >
+                                  Editado por docente
+                                </div>
+                              )}
+                              <ul>
+                                {toShow.map((s: any, i: number) => (
+                                  <li key={i}>{s}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })()}
+
+                        {(() => {
+                          const overrideArr = Array.isArray(
+                            modalMaterial?.teacherOverride?.suggestions
+                          )
+                            ? modalMaterial?.teacherOverride?.suggestions
+                            : [];
+                          const parsedArr = Array.isArray(
+                            modalContent.parsed?.suggestions
+                          )
+                            ? modalContent.parsed?.suggestions
+                            : [];
+                          const toShow =
+                            overrideArr.length > 0 ? overrideArr : parsedArr;
+                          if (toShow.length === 0) return null;
+                          return (
+                            <div className="modal-section">
+                              <strong>Sugerencias</strong>
+                              {overrideArr.length > 0 && (
+                                <div
+                                  style={{
+                                    fontSize: 12,
+                                    color: "var(--accent)",
+                                    marginBottom: 4,
+                                  }}
+                                >
+                                  Editado por docente
+                                </div>
+                              )}
+                              <ul>
+                                {toShow.map((s: any, i: number) => (
+                                  <li key={i}>{s}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })()}
+
+                        {(modalMaterial?.teacherOverride?.feedback ||
+                          modalContent.parsed?.feedback) && (
                           <div className="modal-section">
-                            <strong>Fortalezas</strong>
-                            {overrideArr.length > 0 && (
+                            <strong>Comentario general</strong>
+                            {modalMaterial?.teacherOverride?.feedback && (
                               <div
                                 style={{
                                   fontSize: 12,
@@ -3382,617 +3861,572 @@ export default function TeacherPanel() {
                                 Editado por docente
                               </div>
                             )}
-                            <ul>
-                              {toShow.map((s: any, i: number) => (
-                                <li key={i}>{s}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        );
-                      })()}
-
-                      {(() => {
-                        const overrideArr = Array.isArray(
-                          modalMaterial?.teacherOverride?.weaknesses
-                        )
-                          ? modalMaterial?.teacherOverride?.weaknesses
-                          : [];
-                        const parsedArr = Array.isArray(
-                          modalContent.parsed?.weaknesses
-                        )
-                          ? modalContent.parsed?.weaknesses
-                          : [];
-                        const toShow =
-                          overrideArr.length > 0 ? overrideArr : parsedArr;
-                        if (toShow.length === 0) return null;
-                        return (
-                          <div className="modal-section">
-                            <strong>Debilidades</strong>
-                            {overrideArr.length > 0 && (
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: "var(--accent)",
-                                  marginBottom: 4,
-                                }}
-                              >
-                                Editado por docente
-                              </div>
-                            )}
-                            <ul>
-                              {toShow.map((s: any, i: number) => (
-                                <li key={i}>{s}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        );
-                      })()}
-
-                      {(() => {
-                        const overrideArr = Array.isArray(
-                          modalMaterial?.teacherOverride?.suggestions
-                        )
-                          ? modalMaterial?.teacherOverride?.suggestions
-                          : [];
-                        const parsedArr = Array.isArray(
-                          modalContent.parsed?.suggestions
-                        )
-                          ? modalContent.parsed?.suggestions
-                          : [];
-                        const toShow =
-                          overrideArr.length > 0 ? overrideArr : parsedArr;
-                        if (toShow.length === 0) return null;
-                        return (
-                          <div className="modal-section">
-                            <strong>Sugerencias</strong>
-                            {overrideArr.length > 0 && (
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: "var(--accent)",
-                                  marginBottom: 4,
-                                }}
-                              >
-                                Editado por docente
-                              </div>
-                            )}
-                            <ul>
-                              {toShow.map((s: any, i: number) => (
-                                <li key={i}>{s}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        );
-                      })()}
-
-                      {(modalMaterial?.teacherOverride?.feedback ||
-                        modalContent.parsed?.feedback) && (
-                        <div className="modal-section">
-                          <strong>Comentario general</strong>
-                          {modalMaterial?.teacherOverride?.feedback && (
                             <div
                               style={{
-                                fontSize: 12,
-                                color: "var(--accent)",
-                                marginBottom: 4,
+                                whiteSpace: "pre-wrap",
+                                lineHeight: 1.6,
+                                fontSize: 14,
                               }}
                             >
-                              Editado por docente
+                              {modalMaterial?.teacherOverride?.feedback ||
+                                modalContent.parsed?.feedback}
                             </div>
-                          )}
-                          <div
-                            style={{
-                              whiteSpace: "pre-wrap",
-                              lineHeight: 1.6,
-                              fontSize: 14,
-                            }}
-                          >
-                            {modalMaterial?.teacherOverride?.feedback ||
-                              modalContent.parsed?.feedback}
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {/* Sección de contexto usado removida (solo resultados visibles) */}
+                        {/* Sección de contexto usado removida (solo resultados visibles) */}
 
-                      {/* Rubric items breakdown */}
-                      {Array.isArray(modalContent.parsed?.items) &&
-                        modalContent.parsed.items.length > 0 && (
-                          <div className="modal-section">
-                            <strong>Desglose por criterio</strong>
-                            {showRubricDetails ? (
-                              <div style={{ marginTop: 8 }}>
-                                {modalContent.parsed.items.map(
-                                  (it: any, idx: number) => {
-                                    // Try evaluationAssessment (new format) or score (old format)
-                                    const score =
-                                      typeof it.evaluationAssessment !==
-                                      "undefined"
-                                        ? it.evaluationAssessment
-                                        : typeof it.score !== "undefined"
-                                        ? it.score
-                                        : null;
+                        {/* Rubric items breakdown */}
+                        {Array.isArray(modalContent.parsed?.items) &&
+                          modalContent.parsed.items.length > 0 && (
+                            <div className="modal-section">
+                              <strong>Desglose por criterio</strong>
+                              {showRubricDetails ? (
+                                <div style={{ marginTop: 8 }}>
+                                  {modalContent.parsed.items.map(
+                                    (it: any, idx: number) => {
+                                      // Try evaluationAssessment (new format) or score (old format)
+                                      const score =
+                                        typeof it.evaluationAssessment !==
+                                        "undefined"
+                                          ? it.evaluationAssessment
+                                          : typeof it.score !== "undefined"
+                                          ? it.score
+                                          : null;
 
-                                    return (
-                                      <div
-                                        key={idx}
-                                        style={{
-                                          borderBottom: "1px solid #eee",
-                                          padding: "8px 0",
-                                        }}
-                                      >
-                                        <div style={{ fontWeight: 700 }}>
-                                          {it.criterion ||
-                                            "Criterio " + (idx + 1)}
-                                        </div>
+                                      return (
                                         <div
+                                          key={idx}
                                           style={{
-                                            fontSize: 13,
-                                            color: "var(--text-light)",
-                                            marginTop: 4,
+                                            borderBottom: "1px solid #eee",
+                                            padding: "8px 0",
                                           }}
                                         >
-                                          Puntaje:{" "}
-                                          <strong>
-                                            {score !== null
-                                              ? String(score)
-                                              : "-"}
-                                          </strong>
-                                          {typeof it.teacherScore !==
-                                            "undefined" && (
-                                            <span
-                                              style={{
-                                                marginLeft: 8,
-                                                fontSize: 12,
-                                              }}
-                                            >
-                                              (Docente: {it.teacherScore})
-                                            </span>
-                                          )}
-                                        </div>
-                                        {it.expectedEvidence && (
+                                          <div style={{ fontWeight: 700 }}>
+                                            {it.criterion ||
+                                              "Criterio " + (idx + 1)}
+                                          </div>
                                           <div
                                             style={{
-                                              marginTop: 6,
-                                              fontSize: 12,
+                                              fontSize: 13,
                                               color: "var(--text-light)",
-                                              fontStyle: "italic",
+                                              marginTop: 4,
                                             }}
                                           >
-                                            Evidencia esperada:{" "}
-                                            {it.expectedEvidence}
+                                            Puntaje:{" "}
+                                            <strong>
+                                              {score !== null
+                                                ? String(score)
+                                                : "-"}
+                                            </strong>
+                                            {typeof it.teacherScore !==
+                                              "undefined" && (
+                                              <span
+                                                style={{
+                                                  marginLeft: 8,
+                                                  fontSize: 12,
+                                                }}
+                                              >
+                                                (Docente: {it.teacherScore})
+                                              </span>
+                                            )}
                                           </div>
-                                        )}
-                                        {it.comment && (
-                                          <div
-                                            style={{
-                                              marginTop: 6,
-                                              whiteSpace: "pre-wrap",
-                                            }}
-                                          >
-                                            {it.comment}
-                                          </div>
-                                        )}
-                                        {Array.isArray(
-                                          it.suggestionsForTeacher
-                                        ) &&
-                                          it.suggestionsForTeacher.length >
-                                            0 && (
+                                          {it.expectedEvidence && (
                                             <div
                                               style={{
                                                 marginTop: 6,
                                                 fontSize: 12,
-                                                color: "var(--accent)",
+                                                color: "var(--text-light)",
+                                                fontStyle: "italic",
                                               }}
                                             >
-                                              💡 Sugerencias:{" "}
-                                              {it.suggestionsForTeacher.join(
-                                                "; "
-                                              )}
+                                              Evidencia esperada:{" "}
+                                              {it.expectedEvidence}
                                             </div>
                                           )}
-                                      </div>
-                                    );
-                                  }
-                                )}
-                              </div>
-                            ) : (
-                              <div
-                                style={{
-                                  marginTop: 8,
-                                  color: "var(--text-light)",
-                                  fontSize: 13,
-                                }}
-                              >
-                                Hay {modalContent.parsed.items.length} criterios
-                                evaluados. Usa "Mostrar desglose" para ver
-                                detalles.
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                      {/* Debug panel removed as per request */}
-
-                      {!modalContent.parsed && modalContent.body && (
-                        <div
-                          style={{
-                            whiteSpace: "pre-wrap",
-                            lineHeight: 1.6,
-                            fontSize: 14,
-                          }}
-                        >
-                          {String(modalContent.body)}
-                        </div>
-                      )}
-                    </div>
-                    {/* Grade sidebar column */}
-                    <div className="modal-sidebar">
-                      {gradeInfo && gradeInfo.grade != null ? (
-                        <div className="grade-card">
-                          <h4>Nota Final</h4>
-                          <div
-                            className="grade-value"
-                            style={{
-                              color: gradeInfo.passing
-                                ? "var(--success-color, #10b981)"
-                                : "var(--error-color, #ef4444)",
-                            }}
-                          >
-                            {gradeInfo.grade.toFixed(2)}
-                          </div>
-                          <div className="grade-scale">Escala 0.1 - 7.0</div>
-                          <div
-                            className="grade-status"
-                            style={{
-                              color: gradeInfo.passing
-                                ? "var(--success-color, #10b981)"
-                                : "var(--error-color, #ef4444)",
-                            }}
-                          >
-                            {gradeInfo.passing ? "✓ Aprobado" : "✗ Reprobado"}
-                          </div>
-                          <div
-                            className="grade-source"
-                            style={{
-                              marginTop: 12,
-                              fontSize: 12,
-                              color: "var(--text-light)",
-                            }}
-                          >
-                            Fuente: {gradeInfo.source}
-                          </div>
-                          {/* AI usage info (if available from parsed result) */}
-                          {modalContent.parsed?.aiUsage && (
-                            <div className="ai-usage" style={{ marginTop: 12 }}>
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: "var(--text-light)",
-                                }}
-                              >
-                                Uso estimado de IA:{" "}
-                                <strong>
-                                  {modalContent.parsed.aiUsage.aiUsagePercent ??
-                                  modalContent.parsed.aiUsage.aiUsagePercent ===
-                                    0
-                                    ? String(
-                                        modalContent.parsed.aiUsage
-                                          .aiUsagePercent
-                                      ) + "%"
-                                    : "N/A"}
-                                </strong>
-                                {typeof modalContent.parsed.aiUsage
-                                  .declaredByStudent === "boolean" && (
-                                  <span style={{ marginLeft: 8, fontSize: 12 }}>
-                                    {modalContent.parsed.aiUsage
-                                      .declaredByStudent
-                                      ? "(declared)"
-                                      : ""}
-                                  </span>
-                                )}
-                              </div>
-                              <div
-                                className="ai-usage-bar-wrapper"
-                                style={{ marginTop: 6 }}
-                              >
+                                          {it.comment && (
+                                            <div
+                                              style={{
+                                                marginTop: 6,
+                                                whiteSpace: "pre-wrap",
+                                              }}
+                                            >
+                                              {it.comment}
+                                            </div>
+                                          )}
+                                          {Array.isArray(
+                                            it.suggestionsForTeacher
+                                          ) &&
+                                            it.suggestionsForTeacher.length >
+                                              0 && (
+                                              <div
+                                                style={{
+                                                  marginTop: 6,
+                                                  fontSize: 12,
+                                                  color: "var(--accent)",
+                                                }}
+                                              >
+                                                💡 Sugerencias:{" "}
+                                                {it.suggestionsForTeacher.join(
+                                                  "; "
+                                                )}
+                                              </div>
+                                            )}
+                                        </div>
+                                      );
+                                    }
+                                  )}
+                                </div>
+                              ) : (
                                 <div
-                                  className="ai-usage-bar"
                                   style={{
-                                    width: `${Math.min(
-                                      Math.max(
-                                        modalContent.parsed.aiUsage
-                                          .aiUsagePercent || 0,
-                                        0
-                                      ),
-                                      100
-                                    )}%`,
+                                    marginTop: 8,
+                                    color: "var(--text-light)",
+                                    fontSize: 13,
                                   }}
-                                />
-                              </div>
+                                >
+                                  Hay {modalContent.parsed.items.length}{" "}
+                                  criterios evaluados. Usa "Mostrar desglose"
+                                  para ver detalles.
+                                </div>
+                              )}
                             </div>
                           )}
-                        </div>
-                      ) : (
-                        <div className="grade-card">
-                          <h4>Nota Final</h4>
-                          <div
-                            style={{ color: "var(--text-light)", fontSize: 14 }}
-                          >
-                            No se pudo calcular la nota
-                          </div>
-                        </div>
-                      )}
 
-                      {/* Status controls and publish button */}
-                      <div className="grade-card" style={{ marginTop: 12 }}>
-                        <h4>Estado de la evaluación</h4>
-                        <select
-                          value={currentStatus}
-                          onChange={(e) => updateStatus(e.target.value)}
-                          style={{
-                            width: "100%",
-                            padding: "8px",
-                            marginTop: "8px",
-                            fontSize: "14px",
-                            borderRadius: "4px",
-                            border: "1px solid var(--border-color)",
-                            backgroundColor: "var(--card-bg)",
-                            color: "var(--text-color)",
-                          }}
-                        >
-                          <option value="pending_review">
-                            Pendiente de revisión
-                          </option>
-                          <option value="published">Publicado</option>
-                        </select>
+                        {/* Debug panel removed as per request */}
 
-                        {modalMaterial?.publishedAt && (
+                        {!modalContent.parsed && modalContent.body && (
                           <div
                             style={{
-                              marginTop: 8,
-                              fontSize: 12,
-                              color: "var(--text-light)",
+                              whiteSpace: "pre-wrap",
+                              lineHeight: 1.6,
+                              fontSize: 14,
                             }}
                           >
-                            Publicado el:{" "}
-                            {new Date(
-                              modalMaterial.publishedAt
-                            ).toLocaleString()}
+                            {String(modalContent.body)}
                           </div>
                         )}
                       </div>
-
-                      {/* Student selection for publishing */}
-                      <div className="grade-card" style={{ marginTop: 12 }}>
-                        <h4>Seleccionar estudiantes</h4>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: "var(--text-light)",
-                            marginBottom: 8,
-                          }}
-                        >
-                          Selecciona a qué estudiantes enviar esta evaluación
-                        </div>
-
-                        {selectedCourse?.students &&
-                        selectedCourse.students.length > 0 ? (
-                          <>
-                            {/* Select/Deselect all buttons */}
+                      {/* Grade sidebar column */}
+                      <div className="modal-sidebar">
+                        {gradeInfo && gradeInfo.grade != null ? (
+                          <div className="grade-card">
+                            <h4>Nota Final</h4>
                             <div
+                              className="grade-value"
                               style={{
-                                display: "flex",
-                                gap: 4,
-                                marginBottom: 8,
+                                color: gradeInfo.passing
+                                  ? "var(--success-color, #10b981)"
+                                  : "var(--error-color, #ef4444)",
                               }}
                             >
-                              <button
-                                onClick={selectAllStudents}
-                                style={{
-                                  flex: 1,
-                                  padding: "6px 8px",
-                                  fontSize: "12px",
-                                  borderRadius: "4px",
-                                  border: "1px solid var(--border-color)",
-                                  backgroundColor: "var(--card-bg)",
-                                  color: "var(--text-color)",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Seleccionar todos
-                              </button>
-                              <button
-                                onClick={deselectAllStudents}
-                                style={{
-                                  flex: 1,
-                                  padding: "6px 8px",
-                                  fontSize: "12px",
-                                  borderRadius: "4px",
-                                  border: "1px solid var(--border-color)",
-                                  backgroundColor: "var(--card-bg)",
-                                  color: "var(--text-color)",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Deseleccionar todos
-                              </button>
+                              {gradeInfo.grade.toFixed(2)}
                             </div>
-
-                            {/* Student list with checkboxes */}
+                            <div className="grade-scale">Escala 0.1 - 7.0</div>
                             <div
+                              className="grade-status"
                               style={{
-                                maxHeight: "200px",
-                                overflowY: "auto",
-                                border: "1px solid var(--border-color)",
-                                borderRadius: "4px",
-                                padding: "8px",
+                                color: gradeInfo.passing
+                                  ? "var(--success-color, #10b981)"
+                                  : "var(--error-color, #ef4444)",
                               }}
                             >
-                              {selectedCourse.students
-                                .slice()
-                                .sort((a: any, b: any) => {
-                                  const aLast = (
-                                    a.apellido || ""
-                                  ).toLowerCase();
-                                  const bLast = (
-                                    b.apellido || ""
-                                  ).toLowerCase();
-                                  if (aLast < bLast) return -1;
-                                  if (aLast > bLast) return 1;
-                                  const aFirst = (a.nombre || "").toLowerCase();
-                                  const bFirst = (b.nombre || "").toLowerCase();
-                                  if (aFirst < bFirst) return -1;
-                                  if (aFirst > bFirst) return 1;
-                                  return 0;
-                                })
-                                .map((student: any) => (
-                                  <label
-                                    key={student._id}
+                              {gradeInfo.passing ? "✓ Aprobado" : "✗ Reprobado"}
+                            </div>
+                            <div
+                              className="grade-source"
+                              style={{
+                                marginTop: 12,
+                                fontSize: 12,
+                                color: "var(--text-light)",
+                              }}
+                            >
+                              Fuente: {gradeInfo.source}
+                            </div>
+                            {/* AI usage info (if available from parsed result) */}
+                            {modalContent.parsed?.aiUsage && (
+                              <div
+                                className="ai-usage"
+                                style={{ marginTop: 12 }}
+                              >
+                                <div
+                                  style={{
+                                    fontSize: 12,
+                                    color: "var(--text-light)",
+                                  }}
+                                >
+                                  Uso estimado de IA:{" "}
+                                  <strong>
+                                    {modalContent.parsed.aiUsage
+                                      .aiUsagePercent ??
+                                    modalContent.parsed.aiUsage
+                                      .aiUsagePercent === 0
+                                      ? String(
+                                          modalContent.parsed.aiUsage
+                                            .aiUsagePercent
+                                        ) + "%"
+                                      : "N/A"}
+                                  </strong>
+                                  {typeof modalContent.parsed.aiUsage
+                                    .declaredByStudent === "boolean" && (
+                                    <span
+                                      style={{ marginLeft: 8, fontSize: 12 }}
+                                    >
+                                      {modalContent.parsed.aiUsage
+                                        .declaredByStudent
+                                        ? "(declared)"
+                                        : ""}
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  className="ai-usage-bar-wrapper"
+                                  style={{ marginTop: 6 }}
+                                >
+                                  <div
+                                    className="ai-usage-bar"
                                     style={{
-                                      display: "flex",
-                                      alignItems: "center",
-                                      padding: "6px",
-                                      cursor: "pointer",
-                                      borderRadius: "4px",
-                                      marginBottom: "4px",
-                                      backgroundColor:
-                                        selectedStudentsForPublish.includes(
-                                          student._id
-                                        )
-                                          ? "var(--primary-color-alpha, rgba(79, 70, 229, 0.1))"
-                                          : "transparent",
+                                      width: `${Math.min(
+                                        Math.max(
+                                          modalContent.parsed.aiUsage
+                                            .aiUsagePercent || 0,
+                                          0
+                                        ),
+                                        100
+                                      )}%`,
                                     }}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={selectedStudentsForPublish.includes(
-                                        student._id
-                                      )}
-                                      onChange={() =>
-                                        toggleStudentSelection(student._id)
-                                      }
-                                      style={{
-                                        marginRight: "8px",
-                                        cursor: "pointer",
-                                      }}
-                                    />
-                                    <div style={{ flex: 1 }}>
-                                      <div
-                                        style={{
-                                          fontSize: "13px",
-                                          fontWeight: 500,
-                                          color: "var(--text-color)",
-                                        }}
-                                      >
-                                        {student.nombre} {student.apellido}
-                                      </div>
-                                      <div
-                                        style={{
-                                          fontSize: "11px",
-                                          color: "var(--text-light)",
-                                        }}
-                                      >
-                                        {student.correo}
-                                      </div>
-                                    </div>
-                                  </label>
-                                ))}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="grade-card">
+                            <h4>Nota Final</h4>
+                            <div
+                              style={{
+                                color: "var(--text-light)",
+                                fontSize: 14,
+                              }}
+                            >
+                              No se pudo calcular la nota
                             </div>
+                          </div>
+                        )}
 
-                            {/* Selection counter */}
+                        {/* Status controls and publish button */}
+                        <div className="grade-card" style={{ marginTop: 12 }}>
+                          <h4>Estado de la evaluación</h4>
+                          <select
+                            value={currentStatus}
+                            onChange={(e) => updateStatus(e.target.value)}
+                            style={{
+                              width: "100%",
+                              padding: "8px",
+                              marginTop: "8px",
+                              fontSize: "14px",
+                              borderRadius: "4px",
+                              border: "1px solid var(--border-color)",
+                              backgroundColor: "var(--card-bg)",
+                              color: "var(--text-color)",
+                            }}
+                          >
+                            <option value="pending_review">
+                              Pendiente de revisión
+                            </option>
+                            <option value="published">Publicado</option>
+                          </select>
+
+                          {modalMaterial?.publishedAt && (
                             <div
                               style={{
                                 marginTop: 8,
                                 fontSize: 12,
                                 color: "var(--text-light)",
-                                textAlign: "center",
                               }}
                             >
-                              {selectedStudentsForPublish.length} de{" "}
-                              {selectedCourse.students.length} seleccionados
+                              Publicado el:{" "}
+                              {new Date(
+                                modalMaterial.publishedAt
+                              ).toLocaleString()}
                             </div>
-                          </>
-                        ) : (
-                          <div
-                            style={{
-                              fontSize: 13,
-                              color: "var(--text-light)",
-                              textAlign: "center",
-                              padding: "16px",
-                            }}
-                          >
-                            No hay estudiantes inscritos en este curso
-                          </div>
-                        )}
+                          )}
+                        </div>
 
-                        <button
-                          className="btn-primary"
-                          onClick={publishToStudent}
-                          disabled={
-                            publishing ||
-                            currentStatus === "published" ||
-                            selectedStudentsForPublish.length === 0
-                          }
-                          style={{
-                            width: "100%",
-                            marginTop: 12,
-                            padding: "10px",
-                            fontSize: "14px",
-                          }}
-                        >
-                          {publishing
-                            ? "Publicando..."
-                            : `Publicar a ${selectedStudentsForPublish.length} estudiante(s)`}
-                        </button>
+                        {/* Criteria list with bars */}
+                        {modalContent.parsed?.items &&
+                          modalContent.parsed.items.length > 0 && (
+                            <div className="criteria-list">
+                              <h4>Criterios</h4>
+                              {modalContent.parsed.items.map(
+                                (it: any, idx: number) => {
+                                  // Try evaluationAssessment first (new format), fall back to score (old format)
+                                  const score =
+                                    typeof it.evaluationAssessment === "number"
+                                      ? it.evaluationAssessment
+                                      : typeof it.score === "number"
+                                      ? it.score
+                                      : 0;
+                                  // evaluationAssessment is always 0-100 scale
+                                  const pct = Math.min(Math.max(score, 0), 100);
+                                  return (
+                                    <div key={idx} className="criteria-item">
+                                      <div className="criteria-name">
+                                        {it.criterion || `Criterio ${idx + 1}`}
+                                      </div>
+                                      <div className="criteria-bar-wrapper">
+                                        <div
+                                          className="criteria-bar"
+                                          style={{
+                                            width: `${pct}%`,
+                                          }}
+                                        />
+                                      </div>
+                                      <div className="criteria-score">
+                                        {score}
+                                      </div>
+                                    </div>
+                                  );
+                                }
+                              )}
+                            </div>
+                          )}
                       </div>
-
-                      {/* Criteria list with bars */}
-                      {modalContent.parsed?.items &&
-                        modalContent.parsed.items.length > 0 && (
-                          <div className="criteria-list">
-                            <h4>Criterios</h4>
-                            {modalContent.parsed.items.map(
-                              (it: any, idx: number) => {
-                                // Try evaluationAssessment first (new format), fall back to score (old format)
-                                const score =
-                                  typeof it.evaluationAssessment === "number"
-                                    ? it.evaluationAssessment
-                                    : typeof it.score === "number"
-                                    ? it.score
-                                    : 0;
-                                // evaluationAssessment is always 0-100 scale
-                                const pct = Math.min(Math.max(score, 0), 100);
-                                return (
-                                  <div key={idx} className="criteria-item">
-                                    <div className="criteria-name">
-                                      {it.criterion || `Criterio ${idx + 1}`}
-                                    </div>
-                                    <div className="criteria-bar-wrapper">
-                                      <div
-                                        className="criteria-bar"
-                                        style={{
-                                          width: `${pct}%`,
-                                        }}
-                                      />
-                                    </div>
-                                    <div className="criteria-score">
-                                      {score}
-                                    </div>
-                                  </div>
-                                );
-                              }
-                            )}
-                          </div>
-                        )}
                     </div>
                   </div>
-                </div>
-              ) : (
-                <div style={{ color: "var(--text-light)", fontSize: 14 }}>
-                  No hay contenido para mostrar
-                </div>
-              )}
+                ) : (
+                  <div style={{ color: "var(--text-light)", fontSize: 14 }}>
+                    No hay contenido para mostrar
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right panel - Student selection */}
+            <div
+              style={{
+                width: "340px",
+                padding: "24px",
+                display: "flex",
+                flexDirection: "column",
+                backgroundColor: "var(--card-bg)",
+                borderRadius: "12px",
+                overflow: "hidden",
+              }}
+            >
+              <h4 style={{ margin: "0 0 12px 0", fontSize: 16 }}>
+                Seleccionar estudiantes
+              </h4>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "var(--text-light)",
+                  marginBottom: 12,
+                }}
+              >
+                Selecciona a qué estudiantes enviar esta evaluación
+              </div>
+
+              {(() => {
+                // Filter students by material section if available
+                const materialSection = modalMaterial?.sectionCode;
+                let availableStudents = selectedCourse?.students || [];
+
+                if (materialSection && selectedCourse?.sections) {
+                  // Find the section and get its students
+                  const section = selectedCourse.sections.find(
+                    (s: any) => s.code === materialSection
+                  );
+                  if (section && section.students) {
+                    const sectionStudentIds = section.students.map((s: any) =>
+                      String(s._id || s)
+                    );
+                    availableStudents = availableStudents.filter(
+                      (student: any) =>
+                        sectionStudentIds.includes(String(student._id))
+                    );
+                  }
+                }
+
+                if (availableStudents.length === 0) {
+                  return (
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "var(--text-light)",
+                        textAlign: "center",
+                        padding: "32px 16px",
+                      }}
+                    >
+                      {materialSection
+                        ? `No hay estudiantes en la sección ${materialSection}`
+                        : "No hay estudiantes inscritos en este curso"}
+                    </div>
+                  );
+                }
+
+                return (
+                  <>
+                    {materialSection && (
+                      <div
+                        style={{
+                          padding: "8px 12px",
+                          backgroundColor: "var(--primary-light, #ffbb00c7)",
+                          borderRadius: 6,
+                          marginBottom: 16,
+                          fontSize: 13,
+                          fontWeight: 500,
+                        }}
+                      >
+                        Sección: {materialSection}
+                      </div>
+                    )}
+
+                    {/* Student list with checkboxes */}
+                    <div
+                      style={{
+                        flex: 1,
+                        overflowY: "auto",
+                        border: "1px solid var(--border)",
+                        borderRadius: "6px",
+                        backgroundColor: "var(--input-bg)",
+                      }}
+                    >
+                      {availableStudents
+                        .slice()
+                        .sort((a: any, b: any) => {
+                          const aLast = (a.apellido || "").toLowerCase();
+                          const bLast = (b.apellido || "").toLowerCase();
+                          if (aLast < bLast) return -1;
+                          if (aLast > bLast) return 1;
+                          const aFirst = (a.nombre || "").toLowerCase();
+                          const bFirst = (b.nombre || "").toLowerCase();
+                          if (aFirst < bFirst) return -1;
+                          if (aFirst > bFirst) return 1;
+                          return 0;
+                        })
+                        .map((student: any) => (
+                          <label
+                            key={student._id}
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              padding: "10px 12px",
+                              cursor: "pointer",
+                              borderBottom:
+                                "1px solid var(--border-light, #f3f4f6)",
+                              backgroundColor:
+                                selectedStudentsForPublish.includes(student._id)
+                                  ? "var(--primary-light, rgba(5, 70, 248, 0.27))"
+                                  : "transparent",
+                              transition: "background-color 0.15s",
+                            }}
+                            onMouseEnter={(e) => {
+                              if (
+                                !selectedStudentsForPublish.includes(
+                                  student._id
+                                )
+                              ) {
+                                e.currentTarget.style.backgroundColor =
+                                  "var(--surface)";
+                              }
+                            }}
+                            onMouseLeave={(e) => {
+                              if (
+                                !selectedStudentsForPublish.includes(
+                                  student._id
+                                )
+                              ) {
+                                e.currentTarget.style.backgroundColor =
+                                  "transparent";
+                              }
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedStudentsForPublish.includes(
+                                student._id
+                              )}
+                              onChange={() =>
+                                toggleStudentSelection(student._id)
+                              }
+                              style={{
+                                marginRight: "10px",
+                                marginTop: "2px",
+                                cursor: "pointer",
+                                flexShrink: 0,
+                              }}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontSize: "13px",
+                                  fontWeight: 500,
+                                  color: "var(--text-color)",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {student.nombre} {student.apellido}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "11px",
+                                  color: "var(--text-light)",
+                                  marginTop: 2,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {student.correo}
+                              </div>
+                            </div>
+                          </label>
+                        ))}
+                    </div>
+
+                    {/* Selection counter and publish button */}
+                    <div
+                      style={{
+                        marginTop: 12,
+                        fontSize: 12,
+                        color: "var(--text-light)",
+                        textAlign: "center",
+                        marginBottom: 12,
+                      }}
+                    >
+                      {selectedStudentsForPublish.length} de{" "}
+                      {availableStudents.length} seleccionados
+                    </div>
+
+                    <button
+                      className="btn-primary"
+                      onClick={publishToStudent}
+                      disabled={
+                        publishing ||
+                        currentStatus === "published" ||
+                        selectedStudentsForPublish.length === 0
+                      }
+                      style={{
+                        width: "100%",
+                        padding: "12px",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {publishing
+                        ? "Publicando..."
+                        : `Publicar a ${
+                            selectedStudentsForPublish.length
+                          } estudiante${
+                            selectedStudentsForPublish.length !== 1 ? "s" : ""
+                          }`}
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -4195,7 +4629,9 @@ export default function TeacherPanel() {
                             }}
                             style={{ padding: "8px 12px", fontSize: 13 }}
                           >
-                            {bulkRemoveSection === section.code ? "Cancelar selección" : "Eliminar varios"}
+                            {bulkRemoveSection === section.code
+                              ? "Cancelar selección"
+                              : "Eliminar varios"}
                           </button>
                           <button
                             className="ghost"
@@ -4494,7 +4930,13 @@ export default function TeacherPanel() {
                                   fontSize: 13,
                                 }}
                               >
-                                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 8,
+                                  }}
+                                >
                                   {bulkRemoveSection === section.code && (
                                     <input
                                       type="checkbox"
@@ -4570,7 +5012,8 @@ export default function TeacherPanel() {
                           }}
                         >
                           <div style={{ fontSize: 13 }}>
-                            Seleccionados: {Object.values(bulkSelected).filter(Boolean).length}
+                            Seleccionados:{" "}
+                            {Object.values(bulkSelected).filter(Boolean).length}
                           </div>
                           <div style={{ display: "flex", gap: 8 }}>
                             <button
@@ -4582,16 +5025,26 @@ export default function TeacherPanel() {
                             </button>
                             <button
                               className="primary"
-                              disabled={bulkRemoving || Object.values(bulkSelected).filter(Boolean).length === 0}
+                              disabled={
+                                bulkRemoving ||
+                                Object.values(bulkSelected).filter(Boolean)
+                                  .length === 0
+                              }
                               onClick={async () => {
                                 const ids = Object.entries(bulkSelected)
                                   .filter(([_, v]) => v)
                                   .map(([id]) => id);
                                 if (ids.length === 0) return;
-                                if (!confirm(`¿Eliminar ${ids.length} estudiantes de la sección ${section.code}?`)) return;
+                                if (
+                                  !confirm(
+                                    `¿Eliminar ${ids.length} estudiantes de la sección ${section.code}?`
+                                  )
+                                )
+                                  return;
                                 setBulkRemoving(true);
                                 try {
-                                  const token = localStorage.getItem("token") || "";
+                                  const token =
+                                    localStorage.getItem("token") || "";
                                   const resp = await fetch(
                                     `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${section.code}/students/bulk-remove`,
                                     {
@@ -4604,20 +5057,34 @@ export default function TeacherPanel() {
                                     }
                                   );
                                   const data = await resp.json();
-                                  if (!resp.ok) throw new Error(data.message || "Error en eliminación múltiple");
+                                  if (!resp.ok)
+                                    throw new Error(
+                                      data.message ||
+                                        "Error en eliminación múltiple"
+                                    );
                                   setSelectedCourse(data.course);
-                                  setCourses((prev) => prev.map((c) => (c._id === data.course._id ? data.course : c)));
+                                  setCourses((prev) =>
+                                    prev.map((c) =>
+                                      c._id === data.course._id
+                                        ? data.course
+                                        : c
+                                    )
+                                  );
                                   alert(`Removidos: ${data.removed}`);
                                   setBulkSelected({});
                                   setBulkRemoveSection(null);
                                 } catch (err: any) {
-                                  alert(err.message || "Error al remover múltiples");
+                                  alert(
+                                    err.message || "Error al remover múltiples"
+                                  );
                                 } finally {
                                   setBulkRemoving(false);
                                 }
                               }}
                             >
-                              {bulkRemoving ? "Eliminando..." : "Remover seleccionados"}
+                              {bulkRemoving
+                                ? "Eliminando..."
+                                : "Remover seleccionados"}
                             </button>
                           </div>
                         </div>

@@ -4,6 +4,7 @@ import "../pages/styles/TeacherPanel.css";
 import logoDuoc from "../assets/logo-duoc.png";
 import coeviaWhite from "../assets/COEVIA_LOGO_BLANCO.png";
 import Sidebar from "../components/Sidebar";
+import IndividualStudentAnalysisStudent from "../components/analytics/IndividualStudentAnalysisStudent";
 
 export default function StudentPanel() {
   const navigate = useNavigate();
@@ -18,6 +19,12 @@ export default function StudentPanel() {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalContent, setModalContent] = useState<any>(null);
   const [modalMaterial, setModalMaterial] = useState<any>(null);
+
+  // State for analysis view
+  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [selectedEvaluation, setSelectedEvaluation] = useState<any | null>(
+    null
+  );
 
   // Fetch courses where student is enrolled
   useEffect(() => {
@@ -203,6 +210,59 @@ export default function StudentPanel() {
             </div>
           ) : (
             <div>
+              {/* Tabs for switching between views */}
+              <div
+                style={{
+                  marginBottom: 24,
+                  borderBottom: "2px solid var(--border)",
+                }}
+              >
+                <div style={{ display: "flex", gap: 32 }}>
+                  <button
+                    onClick={() => setShowAnalysis(false)}
+                    style={{
+                      padding: "12px 0",
+                      background: "transparent",
+                      border: "none",
+                      borderBottom: !showAnalysis
+                        ? "3px solid var(--accent)"
+                        : "3px solid transparent",
+                      fontSize: 16,
+                      fontWeight: 600,
+                      color: !showAnalysis
+                        ? "var(--text-dark)"
+                        : "var(--text-light)",
+                      cursor: "pointer",
+                      marginBottom: -2,
+                      transition: "all 0.2s",
+                    }}
+                  >
+                    Historial de Evaluaciones
+                  </button>
+                  <button
+                    onClick={() => setShowAnalysis(true)}
+                    style={{
+                      padding: "12px 0",
+                      background: "transparent",
+                      border: "none",
+                      borderBottom: showAnalysis
+                        ? "3px solid var(--accent)"
+                        : "3px solid transparent",
+                      fontSize: 16,
+                      fontWeight: 600,
+                      color: showAnalysis
+                        ? "var(--text-dark)"
+                        : "var(--text-light)",
+                      cursor: "pointer",
+                      marginBottom: -2,
+                      transition: "all 0.2s",
+                    }}
+                  >
+                    Análisis Individual
+                  </button>
+                </div>
+              </div>
+
               {/* Course header */}
               <div style={{ marginBottom: 32 }}>
                 <h1
@@ -230,159 +290,413 @@ export default function StudentPanel() {
                 )}
               </div>
 
-              {/* Only show published evaluations */}
-              <div className="history-section">
-                <h3>Mis Evaluaciones</h3>
-                {(() => {
-                  const userId = localStorage.getItem("userId");
-                  console.log("[STUDENT DEBUG] Current userId:", userId);
-                  console.log(
-                    "[STUDENT DEBUG] Total materials:",
-                    selectedCourse.materials?.length
-                  );
+              {!showAnalysis ? (
+                /* Historial view */
+                <div className="history-section">
+                  <h3>Mis Evaluaciones</h3>
+                  {(() => {
+                    const userId = localStorage.getItem("userId");
+                    console.log("[STUDENT DEBUG] Current userId:", userId);
+                    console.log(
+                      "[STUDENT DEBUG] Total materials:",
+                      selectedCourse.materials?.length
+                    );
 
-                  const publishedMaterials = (
-                    selectedCourse.materials || []
-                  ).filter((m: any, index: number) => {
-                    console.log(`[STUDENT DEBUG] Material ${index}:`, {
-                      unit: m.unit,
-                      evaluation: m.evaluation,
-                      status: m.status,
-                      hasAiResult: !!m.aiResult,
-                      publishedToStudents: m.publishedToStudents,
-                      publishedAt: m.publishedAt,
+                    const publishedMaterials = (
+                      selectedCourse.materials || []
+                    ).filter((m: any, index: number) => {
+                      console.log(`[STUDENT DEBUG] Material ${index}:`, {
+                        unit: m.unit,
+                        evaluation: m.evaluation,
+                        status: m.status,
+                        hasAiResult: !!m.aiResult,
+                        publishedToStudents: m.publishedToStudents,
+                        publishedAt: m.publishedAt,
+                      });
+
+                      // Must be published and have aiResult
+                      if (m.status !== "published" || !m.aiResult) {
+                        console.log(
+                          `[STUDENT DEBUG] Material ${index} REJECTED: status="${
+                            m.status
+                          }", hasAiResult=${!!m.aiResult}`
+                        );
+                        return false;
+                      }
+
+                      // If publishedToStudents exists and has items, check if current user is in the list
+                      if (
+                        m.publishedToStudents &&
+                        Array.isArray(m.publishedToStudents)
+                      ) {
+                        const isIncluded = m.publishedToStudents.some(
+                          (id: any) => {
+                            const studentId = String(id._id || id);
+                            const match = studentId === String(userId);
+                            console.log("[STUDENT DEBUG] Comparing:", {
+                              studentId,
+                              userId,
+                              match,
+                            });
+                            return match;
+                          }
+                        );
+                        console.log(
+                          `[STUDENT DEBUG] Material ${index} - Is user in publishedToStudents?`,
+                          isIncluded
+                        );
+                        return isIncluded;
+                      }
+
+                      // If publishedToStudents doesn't exist or is empty, show to all enrolled students (legacy behavior)
+                      console.log(
+                        `[STUDENT DEBUG] Material ${index} - No publishedToStudents, showing to all (legacy)`
+                      );
+                      return true;
                     });
 
-                    // Must be published and have aiResult
-                    if (m.status !== "published" || !m.aiResult) {
-                      console.log(
-                        `[STUDENT DEBUG] Material ${index} REJECTED: status="${
-                          m.status
-                        }", hasAiResult=${!!m.aiResult}`
-                      );
-                      return false;
-                    }
-
-                    // If publishedToStudents exists and has items, check if current user is in the list
-                    if (
-                      m.publishedToStudents &&
-                      Array.isArray(m.publishedToStudents)
-                    ) {
-                      const isIncluded = m.publishedToStudents.some(
-                        (id: any) => {
-                          const studentId = String(id._id || id);
-                          const match = studentId === String(userId);
-                          console.log("[STUDENT DEBUG] Comparing:", {
-                            studentId,
-                            userId,
-                            match,
-                          });
-                          return match;
-                        }
-                      );
-                      console.log(
-                        `[STUDENT DEBUG] Material ${index} - Is user in publishedToStudents?`,
-                        isIncluded
-                      );
-                      return isIncluded;
-                    }
-
-                    // If publishedToStudents doesn't exist or is empty, show to all enrolled students (legacy behavior)
                     console.log(
-                      `[STUDENT DEBUG] Material ${index} - No publishedToStudents, showing to all (legacy)`
+                      "[STUDENT DEBUG] Filtered materials count:",
+                      publishedMaterials.length
                     );
-                    return true;
-                  });
 
-                  console.log(
-                    "[STUDENT DEBUG] Filtered materials count:",
-                    publishedMaterials.length
-                  );
+                    if (publishedMaterials.length === 0) {
+                      return (
+                        <div
+                          style={{
+                            padding: "40px 0",
+                            textAlign: "center",
+                            color: "var(--text-light)",
+                          }}
+                        >
+                          <p>No tienes evaluaciones publicadas aún.</p>
+                        </div>
+                      );
+                    }
 
-                  if (publishedMaterials.length === 0) {
-                    return (
-                      <div
-                        style={{
-                          padding: "40px 0",
-                          textAlign: "center",
-                          color: "var(--text-light)",
-                        }}
-                      >
-                        <p>No tienes evaluaciones publicadas aún.</p>
-                      </div>
+                    // Group by unit
+                    const byUnit = publishedMaterials.reduce(
+                      (acc: any, m: any) => {
+                        const u = m.unit || "Sin unidad";
+                        if (!acc[u]) acc[u] = [];
+                        acc[u].push(m);
+                        return acc;
+                      },
+                      {}
                     );
-                  }
 
-                  // Group by unit
-                  const byUnit = publishedMaterials.reduce(
-                    (acc: any, m: any) => {
-                      const u = m.unit || "Sin unidad";
-                      if (!acc[u]) acc[u] = [];
-                      acc[u].push(m);
-                      return acc;
-                    },
-                    {}
-                  );
-
-                  return Object.keys(byUnit)
-                    .sort()
-                    .map((unitName) => (
-                      <div key={unitName} className="history-unit">
-                        <h4 className="unit-title">{unitName}</h4>
-                        <ul className="history-list">
-                          {byUnit[unitName].map((m: any, idx: number) => (
-                            <li key={idx} className="history-item">
-                              <div className="history-item-content">
-                                <div className="history-item-files">
-                                  {m.evaluationUrl && (
-                                    <a
-                                      href={m.evaluationUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                    >
-                                      Evaluación
-                                    </a>
-                                  )}
-                                  {m.rubricUrl && (
-                                    <a
-                                      href={m.rubricUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                    >
-                                      Rúbrica
-                                    </a>
-                                  )}
-                                  <span className="history-item-date">
-                                    Publicado:{" "}
-                                    {new Date(
-                                      m.publishedAt || m.createdAt
-                                    ).toLocaleString()}
-                                  </span>
-                                </div>
-
-                                <div className="history-item-ai">
-                                  <div className="ai-status">
-                                    Evaluación disponible
+                    return Object.keys(byUnit)
+                      .sort()
+                      .map((unitName) => (
+                        <div key={unitName} className="history-unit">
+                          <h4 className="unit-title">{unitName}</h4>
+                          <ul className="history-list">
+                            {byUnit[unitName].map((m: any, idx: number) => (
+                              <li key={idx} className="history-item">
+                                <div className="history-item-content">
+                                  <div className="history-item-files">
+                                    {m.evaluationUrl && (
+                                      <a
+                                        href={m.evaluationUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        Evaluación
+                                      </a>
+                                    )}
+                                    {m.rubricUrl && (
+                                      <a
+                                        href={m.rubricUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        Rúbrica
+                                      </a>
+                                    )}
+                                    <span className="history-item-date">
+                                      Publicado:{" "}
+                                      {new Date(
+                                        m.publishedAt || m.createdAt
+                                      ).toLocaleString()}
+                                    </span>
                                   </div>
-                                  <button
-                                    className="btn-link"
-                                    onClick={() => {
-                                      setModalContent(m.aiResult);
-                                      setModalMaterial(m);
-                                      setModalOpen(true);
-                                    }}
-                                  >
-                                    Ver mi evaluación
-                                  </button>
+
+                                  <div className="history-item-ai">
+                                    <div className="ai-status">
+                                      Evaluación disponible
+                                    </div>
+                                    <button
+                                      className="btn-link"
+                                      onClick={() => {
+                                        setModalContent(m.aiResult);
+                                        setModalMaterial(m);
+                                        setModalOpen(true);
+                                      }}
+                                    >
+                                      Ver mi evaluación
+                                    </button>
+                                  </div>
                                 </div>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ));
-                })()}
-              </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ));
+                  })()}
+                </div>
+              ) : (
+                /* Analysis view */
+                <div>
+                  <div style={{ marginBottom: 24 }}>
+                    <h3
+                      style={{ fontSize: 20, fontWeight: 600, marginBottom: 8 }}
+                    >
+                      Análisis Individual de Estudiante
+                    </h3>
+                    <p style={{ color: "var(--text-light)", fontSize: 14 }}>
+                      Revisa el desempeño detallado de un estudiante en una
+                      evaluación específica
+                    </p>
+                  </div>
+
+                  {/* Evaluation selector */}
+                  {(() => {
+                    const userId = localStorage.getItem("userId");
+                    const publishedMaterials = (
+                      selectedCourse.materials || []
+                    ).filter((m: any) => {
+                      if (m.status !== "published" || !m.aiResult) return false;
+                      if (
+                        m.publishedToStudents &&
+                        Array.isArray(m.publishedToStudents)
+                      ) {
+                        return m.publishedToStudents.some(
+                          (id: any) => String(id._id || id) === String(userId)
+                        );
+                      }
+                      return true;
+                    });
+
+                    console.log(
+                      "[ANALYSIS DEBUG] All published materials:",
+                      publishedMaterials
+                    );
+
+                    if (publishedMaterials.length === 0) {
+                      return (
+                        <div
+                          style={{
+                            padding: "40px 0",
+                            textAlign: "center",
+                            color: "var(--text-light)",
+                          }}
+                        >
+                          <p>
+                            No tienes evaluaciones publicadas para analizar.
+                          </p>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <>
+                        <div style={{ marginBottom: 24 }}>
+                          <label
+                            style={{
+                              display: "block",
+                              marginBottom: 8,
+                              fontWeight: 500,
+                            }}
+                          >
+                            Selecciona una evaluación:
+                          </label>
+                          <select
+                            value={
+                              selectedEvaluation
+                                ? String(
+                                    selectedEvaluation.index ||
+                                      selectedEvaluation._id ||
+                                      ""
+                                  )
+                                : ""
+                            }
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              const material = publishedMaterials.find(
+                                (m: any) =>
+                                  String(m._id || m.index || "") === value
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] Looking for value:",
+                                value
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] Selected material:",
+                                material
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] aiResult:",
+                                material?.aiResult
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] parsed:",
+                                material?.aiResult?.parsed
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] items:",
+                                material?.aiResult?.parsed?.items
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] finalScore:",
+                                material?.aiResult?.parsed?.finalScore
+                              );
+                              console.log(
+                                "[ANALYSIS DEBUG] teacherOverride:",
+                                material?.teacherOverride
+                              );
+                              setSelectedEvaluation(material || null);
+                            }}
+                            style={{
+                              width: "100%",
+                              maxWidth: 500,
+                              padding: "10px 12px",
+                              border: "1px solid var(--border)",
+                              borderRadius: 8,
+                              fontSize: 14,
+                              background: "var(--input-bg)",
+                              color: "var(--text-dark)",
+                            }}
+                          >
+                            <option value="">
+                              -- Selecciona una evaluación --
+                            </option>
+                            {publishedMaterials.map((m: any, idx: number) => {
+                              const evalName =
+                                m.evaluationName ||
+                                m.evaluation ||
+                                m.unit ||
+                                "Sin nombre";
+                              const unitInfo = m.unit ? `${m.unit}` : "";
+                              const dateInfo = m.publishedAt
+                                ? new Date(m.publishedAt).toLocaleDateString()
+                                : "";
+                              const uniqueKey = m._id || m.index || idx;
+                              return (
+                                <option
+                                  key={uniqueKey}
+                                  value={String(uniqueKey)}
+                                >
+                                  {evalName} {unitInfo && `- ${unitInfo}`}{" "}
+                                  {dateInfo && `(${dateInfo})`}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        {/* Show debug info */}
+
+                        {selectedEvaluation &&
+                        selectedEvaluation.aiResult &&
+                        selectedEvaluation.aiResult.parsed ? (
+                          <IndividualStudentAnalysisStudent
+                            studentName={studentName || "Estudiante"}
+                            evaluationName={
+                              selectedEvaluation.evaluationName ||
+                              selectedEvaluation.evaluation ||
+                              selectedEvaluation.unit ||
+                              "Evaluación"
+                            }
+                            finalScore={
+                              selectedEvaluation.teacherOverride?.finalScore ??
+                              selectedEvaluation.aiResult.parsed?.finalScore ??
+                              (() => {
+                                const parsed =
+                                  selectedEvaluation.aiResult.parsed;
+                                if (typeof parsed?.scorePercent === "number") {
+                                  return (
+                                    1.0 + (parsed.scorePercent / 100) * 6.0
+                                  );
+                                }
+                                if (typeof parsed?.score === "number") {
+                                  return 1.0 + (parsed.score / 100) * 6.0;
+                                }
+                                if (
+                                  Array.isArray(parsed?.items) &&
+                                  parsed.items.length > 0
+                                ) {
+                                  const vals = parsed.items
+                                    .map((it: any) =>
+                                      typeof it.evaluationAssessment ===
+                                      "number"
+                                        ? it.evaluationAssessment
+                                        : typeof it.score === "number"
+                                        ? it.score
+                                        : null
+                                    )
+                                    .filter((v: any) => v != null);
+                                  if (vals.length > 0) {
+                                    const avg =
+                                      vals.reduce(
+                                        (a: number, b: number) => a + b,
+                                        0
+                                      ) / vals.length;
+                                    return 1.0 + (avg / 100) * 6.0;
+                                  }
+                                }
+                                return 4.0;
+                              })()
+                            }
+                            criteria={
+                              selectedEvaluation.aiResult.parsed?.items?.map(
+                                (item: any) => ({
+                                  criterion: item.criterion || "Sin nombre",
+                                  score:
+                                    typeof item.evaluationAssessment ===
+                                    "number"
+                                      ? item.evaluationAssessment
+                                      : typeof item.score === "number"
+                                      ? item.score
+                                      : 0,
+                                  comment: item.comment || "",
+                                  maxScore: 100,
+                                })
+                              ) || []
+                            }
+                          />
+                        ) : selectedEvaluation ? (
+                          <div
+                            style={{
+                              padding: 20,
+                              background: "var(--error-bg)",
+                              borderRadius: 8,
+                              color: "var(--error-text)",
+                              marginTop: 16,
+                            }}
+                          >
+                            <strong>Error:</strong> Esta evaluación no tiene
+                            datos de análisis completos.
+                            <div style={{ marginTop: 8, fontSize: 12 }}>
+                              aiResult:{" "}
+                              {selectedEvaluation.aiResult
+                                ? "existe"
+                                : "no existe"}
+                              <br />
+                              parsed:{" "}
+                              {selectedEvaluation.aiResult?.parsed
+                                ? "existe"
+                                : "no existe"}
+                              <br />
+                              Verifica que la evaluación haya sido procesada
+                              correctamente por la IA.
+                            </div>
+                          </div>
+                        ) : null}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           )}
         </main>
@@ -410,7 +724,7 @@ export default function StudentPanel() {
             className="modal scale-in"
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: "white",
+              background: "var(--card-bg)",
               borderRadius: 8,
               maxWidth: "90vw",
               maxHeight: "90vh",

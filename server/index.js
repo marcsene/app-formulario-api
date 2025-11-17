@@ -13,6 +13,7 @@ const Course = require("./models/Course");
 const multer = require("multer");
 const fs = require("fs");
 const XLSX = require("xlsx");
+const geminiQueue = require("./gemini-queue");
 
 const app = express();
 app.use(cors());
@@ -124,15 +125,26 @@ function sortPeopleAlpha(arr) {
 // Generate institutional email: first name segment (2-4 chars) + '.' + paternal surname.
 // Chooses the shortest (2, then 3, then 4) segment that is unused in DB and provided preview set.
 // Falls back to 4 chars + numeric suffix if all taken.
-async function generateInstitutionalEmail(nombres, apellidoPaterno, usedPreviewSet) {
+async function generateInstitutionalEmail(
+  nombres,
+  apellidoPaterno,
+  usedPreviewSet
+) {
   try {
-    const norm = (s) => String(s || "")
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .replace(/[^a-z]/g, "");
-    const firstToken = String(nombres || "").trim().split(/\s+/)[0] || "est";
-    const paternalToken = String(apellidoPaterno || "").trim().split(/\s+/)[0] || "estudiante";
+    const norm = (s) =>
+      String(s || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z]/g, "");
+    const firstToken =
+      String(nombres || "")
+        .trim()
+        .split(/\s+/)[0] || "est";
+    const paternalToken =
+      String(apellidoPaterno || "")
+        .trim()
+        .split(/\s+/)[0] || "estudiante";
     const first = norm(firstToken) || "est";
     const paternal = norm(paternalToken) || "estudiante";
     const attempts = [2, 3, 4];
@@ -151,9 +163,13 @@ async function generateInstitutionalEmail(nombres, apellidoPaterno, usedPreviewS
     let base = first.slice(0, 4);
     if (base.length < 2) base = (first + "xx").slice(0, 2);
     let suffix = 1;
-    while (suffix < 200) { // reasonable cap
+    while (suffix < 200) {
+      // reasonable cap
       const candidate = `${base}.${paternal}.${suffix}@duocuc.cl`;
-      if (usedPreviewSet && usedPreviewSet.has(candidate)) { suffix++; continue; }
+      if (usedPreviewSet && usedPreviewSet.has(candidate)) {
+        suffix++;
+        continue;
+      }
       const exists = await User.findOne({ correo: candidate }).lean();
       if (!exists) {
         if (usedPreviewSet) usedPreviewSet.add(candidate);
@@ -1279,9 +1295,7 @@ app.post(
         ? req.body.studentIds.map((x) => String(x))
         : [];
       if (ids.length === 0) {
-        return res
-          .status(400)
-          .json({ message: "Lista studentIds vacía" });
+        return res.status(400).json({ message: "Lista studentIds vacía" });
       }
 
       let removed = 0;
@@ -1330,7 +1344,7 @@ app.post(
       if (Array.isArray(out.sections)) {
         out.sections = out.sections.map((s) => ({
           ...s,
-            students: sortPeopleAlpha(s.students),
+          students: sortPeopleAlpha(s.students),
         }));
       }
       return res.json({ ok: true, removed, errors, course: out });
@@ -1575,13 +1589,20 @@ app.post(
           // Generate institutional email if missing; ensure uniqueness in preview
           let useCorreo = correo;
           if (!useCorreo) {
-            useCorreo = await generateInstitutionalEmail(nombre, apPaterno, usedGeneratedEmails);
+            useCorreo = await generateInstitutionalEmail(
+              nombre,
+              apPaterno,
+              usedGeneratedEmails
+            );
           } else {
             // Normalize and ensure uniqueness within preview & DB
             const baseProvided = useCorreo.trim();
             let attempt = baseProvided;
             let suffix = 1;
-            while (usedGeneratedEmails.has(attempt) || (await User.findOne({ correo: attempt }).lean())) {
+            while (
+              usedGeneratedEmails.has(attempt) ||
+              (await User.findOne({ correo: attempt }).lean())
+            ) {
               const [local, domain] = baseProvided.split("@");
               const dom = domain || "duocuc.cl";
               attempt = `${local}.${suffix}@${dom}`;
@@ -1698,7 +1719,11 @@ app.post(
             if (!correo) {
               // Generate from institucional pattern (first name + paternal surname)
               const apPaterno = apellido.split(/\s+/)[0] || apellido;
-              correo = await generateInstitutionalEmail(nombre, apPaterno, null);
+              correo = await generateInstitutionalEmail(
+                nombre,
+                apPaterno,
+                null
+              );
             }
             // Ensure uniqueness in DB even if provided or generated
             let finalCorreo = correo;
@@ -1941,6 +1966,69 @@ app.post(
         }
       }
 
+      // Extract images from DOCX files
+      async function extractImagesFromDocx(filePath) {
+        if (!filePath || !fs.existsSync(filePath)) return [];
+        try {
+          const JSZip = require("jszip");
+          const data = fs.readFileSync(filePath);
+          const zip = await JSZip.loadAsync(data);
+          const images = [];
+
+          // DOCX images are in word/media/ folder
+          const files = Object.keys(zip.files).filter((name) =>
+            name.startsWith("word/media/")
+          );
+          for (const fileName of files) {
+            const file = zip.files[fileName];
+            if (!file.dir) {
+              const content = await file.async("nodebuffer");
+              const ext = fileName.split(".").pop().toLowerCase();
+              let mimeType = "image/png";
+              if (ext === "jpg" || ext === "jpeg") mimeType = "image/jpeg";
+              else if (ext === "gif") mimeType = "image/gif";
+              else if (ext === "bmp") mimeType = "image/bmp";
+              else if (ext === "png") mimeType = "image/png";
+
+              images.push({
+                fileName: fileName.split("/").pop(),
+                mimeType,
+                data: content.toString("base64"),
+              });
+            }
+          }
+          console.log(`[DOCX] Extracted ${images.length} images`);
+          return images;
+        } catch (e) {
+          console.warn("DOCX image extraction failed:", e && (e.message || e));
+          return [];
+        }
+      }
+
+      // For PDFs, we note that there may be images but don't extract them individually
+      // Gemini can analyze PDFs directly when needed
+      async function extractImagesFromPdf(filePath) {
+        // Simplified: PDFs are complex, we'll let Gemini handle them directly if needed
+        // For now, just check if PDF has images by looking at file size
+        try {
+          const stats = fs.statSync(filePath);
+          const sizeInKB = stats.size / 1024;
+          // If PDF is larger than text-only would be, it likely has images
+          if (sizeInKB > 100) {
+            console.log(
+              `[PDF] Large PDF detected (${Math.round(
+                sizeInKB
+              )}KB) - likely contains images`
+            );
+            // Return a placeholder to indicate images may be present
+            return [{ note: "PDF may contain images", detected: true }];
+          }
+        } catch (e) {
+          console.warn("PDF check failed:", e && (e.message || e));
+        }
+        return [];
+      }
+
       async function extractText(filePath) {
         if (!filePath || !fs.existsSync(filePath)) return "";
         const ext = (filePath || "").split(".").pop().toLowerCase();
@@ -1962,6 +2050,20 @@ app.post(
 
       const evalText = evalFile ? await extractText(evalFile) : "";
       const rubText = rubFile ? await extractText(rubFile) : "";
+
+      // Extract images from evaluation document
+      let evalImages = [];
+      if (evalFile) {
+        const ext = evalFile.split(".").pop().toLowerCase();
+        if (ext === "pdf") {
+          evalImages = await extractImagesFromPdf(evalFile);
+        } else if (ext === "docx") {
+          evalImages = await extractImagesFromDocx(evalFile);
+        }
+      }
+      console.log(
+        `[analyze] Extracted ${evalImages.length} images from evaluation`
+      );
 
       // Normalize texts to make AI input stable
       const normEval = normalizeForAI(evalText || "");
@@ -2053,12 +2155,32 @@ app.post(
       })();
 
       const promptText =
-        `Actuarás como mi asistente docente evaluador. Tu único objetivo es analizar los materiales de un estudiante que te proporcionaré y evaluarlos estrictamente contra los criterios de la rúbrica que te detallo a continuación.\n\n` +
+        `Actuarás como mi asistente evaluador experto. Tu rol es ser extremadamente estricto, objetivo y analítico. Tu único objetivo es analizar los materiales de un estudiante y evaluarlos rigurosamente contra los criterios de la rúbrica.\n\n` +
+        `${
+          evalImages.length > 0 && evalImages[0].data
+            ? `IMPORTANTE: Este documento contiene ${evalImages.length} imagen(es) (gráficos, diagramas, tablas, capturas de pantalla, etc.). Debes analizar estas imágenes junto con el texto. Evalúa si el estudiante interpreta correctamente los gráficos, si los explica adecuadamente, y si las conclusiones que saca son coherentes con lo que muestran las imágenes. Si la rúbrica exige análisis de datos visuales o gráficos, verifica que el estudiante demuestre comprensión de lo mostrado en las imágenes.\n\n`
+            : evalImages.length > 0 && evalImages[0].detected
+            ? `NOTA: El documento puede contener gráficos o imágenes. Evalúa si el estudiante hace referencia a elementos visuales y si sus interpretaciones son coherentes.\n\n`
+            : ""
+        }` +
         `INSTRUCCIONES DE CÁLCULO DE NOTA FINAL:\n` +
-        `1. Calcula scorePercent como el PROMEDIO PONDERADO usando weightPercent definido en la rúbrica aprobada (o parseada). Si no hay pesos, usa promedio simple.\n` +
-        `2. Convierte scorePercent a escala chilena usando EXACTAMENTE esta fórmula: finalScore = 1.0 + (scorePercent / 100) * 6.0\n` +
-        `3. Redondea finalScore a 1 decimal (ej: 6.8, 5.4, 4.0)\n` +
-        `4. NUNCA uses valores subjetivos o estimaciones - sigue la fórmula matemática estricta\n\n` +
+        `1. Para CADA criterio, asigna uno de estos valores DISCRETOS de la escala chilena:\n` +
+        `   - 7.0 = Excelente (100%): Cumple completamente + análisis profundo + interpretación + contexto\n` +
+        `   - 4.2 = Bien (60%): Realiza tarea técnica Y proporciona análisis/interpretación básica\n` +
+        `   - 2.1 = Deficiente (30%): Ejecuta código/muestra resultados PERO sin análisis ni interpretación\n` +
+        `   - 1.1 = No cumple (16%): Intento mínimo, errores graves, o comprensión incorrecta\n` +
+        `   - 0.0 = No existe (0%): No realizado, sin evidencia, completamente omitido\n\n` +
+        `2. IMPORTANTE: NO uses valores intermedios. Solo usa: 0.0, 1.1, 2.1, 4.2, o 7.0\n\n` +
+        `3. En el campo 'evaluationAssessment' (0-100), convierte el valor de la escala chilena:\n` +
+        `   - 7.0 → 100 puntos\n` +
+        `   - 4.2 → 60 puntos\n` +
+        `   - 2.1 → 30 puntos\n` +
+        `   - 1.1 → 16 puntos\n` +
+        `   - 0.0 → 0 puntos\n\n` +
+        `4. Calcula 'scorePercent' como el PROMEDIO PONDERADO de los 'evaluationAssessment' usando weightPercent.\n\n` +
+        `5. Convierte 'scorePercent' a 'finalScore' usando EXACTAMENTE esta fórmula:\n` +
+        `   finalScore = 1.0 + (scorePercent / 100) * 6.0\n\n` +
+        `6. Redondea 'finalScore' a 1 decimal (ej: 6.8, 5.4, 4.0)\n\n` +
         `${requiredResponseFormat}\n\n` +
         // Fuente de verdad #1: rúbrica en JSON (aprobada o parseada)
         `${
@@ -2088,38 +2210,176 @@ app.post(
         `--- EVALUACIÓN ---\n${normEval || "(no hay evaluación)"}\n\n` +
         `INSTRUCCIONES: ${renderedInstruction}\n\n` +
         `PROCESO DE EVALUACIÓN:\n` +
-        `1. IMPORTANTE: Para cada criterio, copia el nombre COMPLETO exactamente como aparece en la rúbrica incluyendo código y descripción completa.\n` +
-        `   Ejemplo CORRECTO en campo criterion: "IL 1.1 - Business Understanding (Comprensión del Negocio)"\n` +
-        `   Ejemplo INCORRECTO en campo criterion: "IL 1.1" o solo "Business Understanding"\n` +
-        `2. Por cada criterio de la rúbrica, asigna evaluationAssessment (0-100) basándote SOLO en evidencia objetiva del texto\n` +
-        `3. Usa la misma metodología de puntuación para cada criterio (ej: 0-30=insuficiente, 31-60=básico, 61-85=competente, 86-100=destacado)\n` +
-        `4. Para aiUsage: busca patrones específicos (frases repetitivas, estructura formal excesiva, vocabulario académico homogéneo)\n` +
-        `5. Calcula aiUsagePercent contando secciones con patrones de IA / total de secciones * 100\n` +
-        `6. Genera aiUsageBar: divide aiUsagePercent por 10 y redondea para saber cuántos █ usar, rellena el resto con ░\n\n` +
-        `IMPORTANTE: Para garantizar reproducibilidad:\n` +
-        `- Copia el nombre COMPLETO de cada criterio desde la rúbrica (código + descripción completa)\n` +
-        `- NO uses palabras subjetivas como "probablemente", "parece", "aproximadamente"\n` +
-        `- Basa CADA evaluationAssessment en criterios medibles del texto\n` +
-        `- Aplica la fórmula de conversión de nota EXACTAMENTE como se especificó\n` +
-        `- Si el mismo texto se evalúa dos veces, DEBE dar el mismo resultado\n` +
-        `- La evaluación del estudiante y sus materiales son la única evidencia que puedes usar para determinar si el estudiante cumplió o no con los criterios de la rúbrica.`;
+        `1. IMPORTANTE: Para cada criterio, copia el nombre COMPLETO exactamente como aparece en la rúbrica (código y descripción).\n` +
+        `   Ejemplo CORRECTO: "IL 1.1 - Business Understanding (Comprensión del Negocio)"\n` +
+        `   Ejemplo INCORRECTO: "IL 1.1" o "Business Understanding"\n\n` +
+        `2. METODOLOGÍA DE EVALUACIÓN ESTRICTA - Usa este proceso para CADA criterio:\n` +
+        `   a) Identifica QUÉ hace el estudiante (lo que está presente)\n` +
+        `   b) Identifica QUÉ NO hace el estudiante (omisiones críticas)\n` +
+        `   c) Verifica si JUSTIFICA sus decisiones técnicas (el "por qué")\n` +
+        `   d) Verifica si proporciona CONTEXTO relacionado al problema de negocio\n` +
+        `   e) Asigna puntaje basándote en la presencia/ausencia de estos elementos\n\n` +
+        `3. FORMATO DE COMENTARIO - Estructura tu feedback así:\n` +
+        `   "[Acción realizada] PERO [omisión o deficiencia específica]"\n` +
+        `   Ejemplos:\n` +
+        `   - "Muestra correlaciones y las explica PERO no da contexto del caso"\n` +
+        `   - "Trata los datos PERO no explica razón de eliminar registros"\n` +
+        `   - "Realiza transformación PERO no justifica la elección del método"\n` +
+        `   - "Calcula estadísticos PERO no interpreta su significado"\n\n` +
+        `4. ESCALA DE PUNTUACIÓN ESTRICTA - Valores Discretos de Escala Chilena:\n` +
+        `   Asigna EXACTAMENTE uno de estos 5 valores para cada criterio:\n\n` +
+        `   🟢 7.0 (Excelente - 100%):\n` +
+        `      - Cumple completamente el criterio\n` +
+        `      - Demuestra análisis profundo y comprensión excepcional\n` +
+        `      - Proporciona interpretación detallada y contexto\n` +
+        `      - Supera las expectativas\n\n` +
+        `   🔵 4.2 (Bien - 60%):\n` +
+        `      - Realiza la tarea técnica correctamente\n` +
+        `      - Proporciona análisis o interpretación básica\n` +
+        `      - Demuestra comprensión adecuada del concepto\n` +
+        `      - Cumple expectativas mínimas\n\n` +
+        `   🟡 2.1 (Deficiente - 30%):\n` +
+        `      - Ejecuta código o muestra resultados\n` +
+        `      - PERO omite análisis, interpretación o justificación\n` +
+        `      - Solo evidencia técnica sin comprensión demostrada\n` +
+        `      - Presenta cuadros/gráficos sin explicarlos\n\n` +
+        `   🟠 1.1 (No cumple - 16%):\n` +
+        `      - Intento mínimo o superficial\n` +
+        `      - Errores conceptuales graves\n` +
+        `      - Comprensión incorrecta del concepto\n` +
+        `      - Mal entiende o aplica mal la técnica\n\n` +
+        `   🔴 0.0 (No existe - 0%):\n` +
+        `      - No realizado\n` +
+        `      - Sin evidencia de intento\n` +
+        `      - Completamente omitido\n` +
+        `      - Ausencia total de la tarea\n\n` +
+        `   ⚠️ REGLA CRÍTICA: NO uses valores intermedios como 3.5, 5.0, 6.0, etc.\n` +
+        `   Solo estos 5 valores: 0.0, 1.1, 2.1, 4.2, 7.0\n\n` +
+        `5. DIFERENCIA CRÍTICA: "Hacer" vs "Comprender"\n` +
+        `   ❌ NO ES SUFICIENTE ejecutar código correctamente\n` +
+        `   ❌ NO ES SUFICIENTE mostrar un cuadro/gráfico\n` +
+        `   ❌ NO ES SUFICIENTE presentar resultados numéricos\n` +
+        `   ✅ SE REQUIERE: análisis + interpretación + comprensión demostrada\n\n` +
+        `   Ejemplos de aplicación:\n` +
+        `   - "Muestra cuadro de estadísticos pero NO analiza" → 30% (Deficiente)\n` +
+        `   - "Presenta matriz de correlación sin interpretar valores" → 30% (Deficiente)\n` +
+        `   - "Genera gráfico pero no explica qué significa" → 30% (Deficiente)\n` +
+        `   - "Aplica técnica pero no justifica por qué la eligió" → 30-60% (según contexto)\n\n` +
+        `6. REGLA DE ORO: Si no hay ANÁLISIS/INTERPRETACIÓN → máximo 30% (Deficiente)\n` +
+        `   Incluso si el código es perfecto y los resultados son correctos.\n` +
+        `   La evaluación académica mide COMPRENSIÓN, no solo ejecución técnica.\n\n` +
+        `7. ASIGNACIÓN DE 0% (No existe) - Usa cuando:\n` +
+        `   - El criterio no fue abordado en absoluto\n` +
+        `   - No hay evidencia de que se intentó la tarea\n` +
+        `   - La sección correspondiente está completamente ausente\n` +
+        `   - Se menciona "no realizado" sin ningún intento\n\n` +
+        `8. CRITERIOS DE ASIGNACIÓN ACTUALIZADOS - Guía de Decisión:\n` +
+        `   \n` +
+        `   ¿El estudiante realizó la tarea?\n` +
+        `   ├─ NO → 0.0 (No existe)\n` +
+        `   └─ SÍ → ¿Demuestra comprensión correcta del concepto?\n` +
+        `       ├─ NO (error grave) → 1.1 (No cumple)\n` +
+        `       └─ SÍ → ¿Proporciona análisis/interpretación?\n` +
+        `           ├─ NO (solo presenta resultados) → 2.1 (Deficiente)\n` +
+        `           └─ SÍ → ¿Es análisis profundo con contexto?\n` +
+        `               ├─ NO (básico) → 4.2 (Bien)\n` +
+        `               └─ SÍ (excepcional) → 7.0 (Excelente)\n\n` +
+        `   Ejemplos de aplicación con puntajes del docente:\n` +
+        `   - "Muestra cuadro de estadísticos pero no analiza" → 2.1 (30 puntos)\n` +
+        `   - "No realizado" → 0.0 (0 puntos)\n` +
+        `   - "Presenta cuadro sin ningún análisis" → 2.1 (30 puntos)\n` +
+        `   - "Mal entiende características de variables" → 1.1 o 2.1 (16-30 puntos)\n` +
+        `   - "Solo trata NaN, no identifica ni trata outliers" → 2.1 (30 puntos)\n` +
+        `   - "Realiza tarea con análisis básico" → 4.2 (60 puntos)\n` +
+        `   - "Análisis completo con interpretación profunda" → 7.0 (100 puntos)\n\n` +
+        `9. DETECCIÓN DE OMISIONES CRÍTICAS - Busca activamente:\n` +
+        `   ✗ ¿Muestra resultados pero NO los analiza? → 2.1 (30 puntos)\n` +
+        `   ✗ ¿Presenta gráfico/tabla pero NO interpreta? → 2.1 (30 puntos)\n` +
+        `   ✗ ¿Calcula valores pero NO explica qué significan? → 2.1 (30 puntos)\n` +
+        `   ✗ ¿Aplica técnica pero NO justifica la elección? → 2.1 o 4.2 (según caso)\n` +
+        `   ✗ ¿Omite completamente una parte requerida? → 0.0 (0 puntos)\n` +
+        `   ✗ ¿Comete error conceptual grave? → 1.1 (16 puntos)\n\n` +
+        `10. FORMATO DE COMENTARIO - Estilo Docente Ultra-Conciso:\n` +
+        `   Para 0.0: "No realizado" o "No presenta [tarea]"\n` +
+        `   Para 1.1: "Mal entiende [concepto]" o "[Error conceptual específico]"\n` +
+        `   Para 2.1: "[Acción técnica] pero [omisión de análisis]"\n` +
+        `   Para 4.2: "[Realiza tarea] con [análisis básico]"\n` +
+        `   Para 7.0: "[Realiza tarea] con [análisis profundo y contexto]"\n\n` +
+        `   Ejemplos exactos del docente:\n` +
+        `   - "Muestra cuadro de estadísticos pero no realiza ningún análisis de variables" → 2.1\n` +
+        `   - "No realizado" → 0.0\n` +
+        `   - "Presenta cuadro sin ningún análisis" → 2.1\n` +
+        `   - "Mal entiende las características de variables relevantes como TimeAlive" → 1.1 o 2.1\n` +
+        `   - "Solo realiza tratamiento de NaN, no identifica ni trata outliers" → 2.1\n` +
+        `   - "No escala datos ni visualiza su necesidad" → 0.0 o 2.1\n\n` +
+        `11. Para 'aiUsage': busca patrones específicos (frases repetitivas, estructura formal excesiva, vocabulario genérico).\n\n` +
+        `12. Calcula 'aiUsagePercent' como el porcentaje de secciones que parecen generadas por IA.\n\n` +
+        `13. Genera 'aiUsageBar': divide 'aiUsagePercent' por 10 y redondea para determinar el número de '█'.\n\n` +
+        `REGLAS CRÍTICAS REFORZADAS:\n` +
+        `- USA SOLO VALORES DISCRETOS: 0.0, 1.1, 2.1, 4.2, 7.0 (nunca valores intermedios)\n` +
+        `- EJECUTAR CÓDIGO ≠ COMPRENDER. Solo dar crédito por comprensión demostrada.\n` +
+        `- Si solo presenta resultados sin análisis: 2.1 (30 puntos) máximo.\n` +
+        `- Si no hay evidencia de la tarea: 0.0 (0 puntos).\n` +
+        `- Error conceptual grave: 1.1 (16 puntos).\n` +
+        `- Análisis básico correcto: 4.2 (60 puntos).\n` +
+        `- Análisis excepcional: 7.0 (100 puntos).\n` +
+        `- NO seas indulgente con la ausencia de interpretación/análisis.\n` +
+        `- Un gráfico/tabla/resultado sin explicación = 2.1 máximo.\n` +
+        `- Si tienes dudas entre dos valores, elige el MÁS BAJO.\n` +
+        `- Comentarios ultra-concisos: "hace X pero no hace Y".\n` +
+        `- NO uses lenguaje laudatorio si faltan análisis/interpretación.\n` +
+        `- Convierte tus puntajes discretos (0.0-7.0) a escala 0-100 para evaluationAssessment.\n` +
+        `- La única fuente de verdad es el trabajo del estudiante vs la rúbrica.`;
 
-      // Call the same AI helper used elsewhere in file
+      // Call Gemini 2.5 Pro through queue to respect rate limits (2 req/min)
       try {
         const { GoogleGenAI } = require("@google/genai");
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-        const result = await ai.models.generateContent({
-          model: "gemini-2.5-pro",
-          contents: promptText,
-          generationConfig: {
-            temperature: 0,
-            topK: 1,
-            topP: 0.5,
-            maxOutputTokens: 2048,
-            candidateCount: 1,
-            responseMimeType: "application/json",
+
+        // Build multimodal content with text + images
+        const contentParts = [{ text: promptText }];
+
+        // Add images if any were extracted from DOCX (limit to first 10 to avoid token limits)
+        const validImages = evalImages.filter(
+          (img) => img.data && img.mimeType
+        );
+        if (validImages.length > 0) {
+          const imagesToSend = validImages.slice(0, 10);
+          for (const img of imagesToSend) {
+            contentParts.push({
+              inlineData: {
+                mimeType: img.mimeType,
+                data: img.data,
+              },
+            });
+          }
+          console.log(
+            `[analyze] Sending ${imagesToSend.length} images to model`
+          );
+        }
+
+        // Encolar la solicitud a Gemini 2.5 Pro para respetar rate limit
+        const result = await geminiQueue.enqueue(
+          async () => {
+            return await ai.models.generateContent({
+              model: "gemini-2.5-pro",
+              contents: [{ role: "user", parts: contentParts }],
+              generationConfig: {
+                temperature: 0,
+                topK: 1,
+                topP: 0.5,
+                maxOutputTokens: 2048,
+                candidateCount: 1,
+                responseMimeType: "application/json",
+              },
+            });
           },
-        });
+          {
+            type: "analyze",
+            courseId: req.params.id,
+            materialIndex: idx,
+          }
+        );
 
         // try to extract textual content
         // Normalize candidate output into a single text blob (handle both string and parts[] shapes)
@@ -2342,27 +2602,47 @@ app.post(
         'RESPONDE SOLO CON UN JSON VALIDO EXACTO: {"criteria":[{"code":"string","name":"string","description":"string","weightPercent":<0-100>}], "notes":"string opcional"} - SIN TEXTO FUERA DEL JSON.';
 
       const prompt =
-        `Eres un parser determinista de rúbricas. Extrae criterios con sus nombres completos, descripciones y ponderaciones (weightPercent).\n` +
-        `Si la rúbrica no trae pesos, infiere pesos PROPORCIONALES y normaliza para que sumen 100 (distribución uniforme si no hay señales).\n` +
-        `No crees criterios nuevos que no existan en el texto.\n\n` +
+        `Eres un parser determinista de rúbricas. Tu única función es extraer los criterios de evaluación, sus descripciones y ponderaciones del texto proporcionado.\n` +
+        `\n` +
+        `INSTRUCCIONES:\n` +
+        `1. Identifica cada criterio de evaluación presente en la rúbrica.\n` +
+        `2. Para cada criterio extrae: código (si existe), nombre completo y descripción.\n` +
+        `3. Si la rúbrica especifica los pesos ('weightPercent'), úsalos exactamente como aparecen.\n` +
+        `4. Si la rúbrica NO especifica pesos, infiere una distribución proporcional (ej: si hay 4 criterios sin peso, asigna 25% a cada uno). La suma de los pesos debe ser exactamente 100.\n` +
+        `5. NO inventes criterios que no estén explícitamente en el texto.\n` +
+        `6. Si un criterio menciona múltiples aspectos, inclúyelos todos en la descripción pero mantenlo como un solo criterio.\n\n` +
         `${requiredFormat}\n\n` +
-        `--- RÚBRICA (texto) ---\n${normRub || "(sin rúbrica)"}`;
+        `--- RÚBRICA (texto a procesar) ---\n${
+          normRub || "(sin rúbrica)"
+        }\n\n` +
+        `Responde SOLO con el JSON solicitado. No agregues explicaciones adicionales.`;
 
       try {
         const { GoogleGenAI } = require("@google/genai");
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-        const result = await ai.models.generateContent({
-          model: "gemini-2.5-pro",
-          contents: prompt,
-          generationConfig: {
-            temperature: 0,
-            topK: 1,
-            topP: 0.95,
-            maxOutputTokens: 1024,
-            candidateCount: 1,
-            responseMimeType: "application/json",
+
+        // Encolar la solicitud a Gemini 2.5 Pro para respetar rate limit
+        const result = await geminiQueue.enqueue(
+          async () => {
+            return await ai.models.generateContent({
+              model: "gemini-2.5-pro",
+              contents: prompt,
+              generationConfig: {
+                temperature: 0,
+                topK: 1,
+                topP: 0.95,
+                maxOutputTokens: 1024,
+                candidateCount: 1,
+                responseMimeType: "application/json",
+              },
+            });
           },
-        });
+          {
+            type: "rubric-parse",
+            courseId: req.params.id,
+            materialIndex: parseInt(req.params.index, 10),
+          }
+        );
 
         let textOut = "";
         if (result && result.candidates && Array.isArray(result.candidates)) {
@@ -2672,20 +2952,20 @@ app.post(
         'RESPONDE SOLO CON UN JSON VALIDO con esta estructura EXACTA: {"extractedContent":{"summary":"string","mainClaims":["string"],"keyData":["string"],"notableQuotes":["string"],"structure":"string"},"confidence":<0.0-1.0>} - NO agregues texto fuera del JSON.';
 
       const promptText =
-        `Eres un extractor de contenido académico. Tu tarea es identificar y extraer el contenido relevante de la evaluación (no hacer mapeo a la rúbrica). El objetivo es producir un resumen objetivo del texto de la evaluación, listar las afirmaciones o "main claims" del estudiante, extraer datos claves (números, tablas, resultados), y proporcionar 2-4 citas/texto relevante que sirvan como evidencia. Debes responder SOLO con JSON válido siguiendo la estructura solicitada y nada más.\n\n` +
+        `Eres un extractor de contenido objetivo y un catalogador de información. Tu tarea es identificar y extraer la información más relevante de la evaluación proporcionada. El objetivo es producir un resumen estructurado y objetivo del texto, sin interpretarlo ni evaluarlo.\n\n` +
         `${requiredResponseFormat}\n\n` +
-        `--- EVALUACIÓN (texto normalizado) ---\n${
+        `--- EVALUACIÓN (texto a procesar) ---\n${
           normEval || "(no hay evaluación)"
         }\n\n` +
         `INSTRUCCIONES:\n` +
-        `1) "extractedContent.summary": escribe 2-4 frases que describan objetivamente el contenido y propósito de la evaluación (qué hizo el estudiante, metodología, resultados principales).\n` +
-        `2) "extractedContent.mainClaims": lista corta con las principales afirmaciones o conclusiones expresadas por el estudiante (cada item una oración corta).\n` +
-        `3) "extractedContent.keyData": extrae valores numéricos, porcentajes, métricas, o resultados importantes mencionados. Cada item debe ser una breve frase.\n` +
-        `4) "extractedContent.notableQuotes": incluye 2-4 fragmentos textuales copiadas de la evaluación (máx 200 caracteres cada una) que ilustren las afirmaciones o hallazgos.\n` +
-        `5) "extractedContent.structure": una frase que describa la estructura del documento (ej: "Introducción, Metodología, Resultados, Conclusión").\n` +
-        `6) "confidence": número entre 0.0 y 1.0 que exprese cuánta certeza tienes en que estos elementos representan fielmente el contenido del documento.\n` +
-        `7) NO intentes mapear a la rúbrica ni producir puntajes — eso se hace en la etapa de análisis final.\n` +
-        `8) NO agregues texto fuera del JSON. Sigue el formato exactamente.`;
+        `1) "extractedContent.summary": Describe en 2-4 frases el propósito y contenido del documento (El nombre del o los autores si es que aparecen, qué hizo el autor, su metodología y resultados principales). Sé conciso y objetivo.\n` +
+        `2) "extractedContent.mainClaims": Lista las principales conclusiones o afirmaciones hechas por el autor. Cada item debe ser una oración corta y directa.\n` +
+        `3) "extractedContent.keyData": Extrae datos cuantificables (números, porcentajes, métricas) o resultados clave mencionados. Incluye el contexto mínimo necesario para entenderlos.\n` +
+        `4) "extractedContent.notableQuotes": Copia 2-4 fragmentos textuales literales (máx. 200 caracteres c/u) que ilustren las afirmaciones o hallazgos más importantes del documento.\n` +
+        `5) "extractedContent.structure": Describe en una frase la estructura del documento (ej: "Introducción, Desarrollo, Resultados, Conclusión").\n` +
+        `6) "confidence": Asigna un número entre 0.0 y 1.0 que represente tu certeza de que los elementos extraídos son fieles al documento original.\n` +
+        `7) NO intentes mapear a ninguna rúbrica, evaluar, calificar o interpretar. Tu única función es extraer y catalogar objetivamente la información presente en el texto.\n` +
+        `8) Sigue el formato JSON solicitado de forma exacta. NO agregues texto fuera del JSON.`;
       try {
         const { GoogleGenAI } = require("@google/genai");
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -3363,7 +3643,11 @@ app.post(
           students: sortPeopleAlpha(s.students),
         }));
       }
-      return res.json({ ok: true, removed: actuallyRemoved.length, course: out });
+      return res.json({
+        ok: true,
+        removed: actuallyRemoved.length,
+        course: out,
+      });
     } catch (err) {
       console.error("bulk-remove-course error", err);
       return res.status(500).json({ message: "Error interno" });
@@ -3382,6 +3666,7 @@ try {
     buildDistribution,
     aggregateCriteria,
     groupMaterialsByUnit,
+    groupMaterialsByEvaluation,
   } = require("./analytics/helpers");
 
   // GET /api/courses/:id/materials/:index/analytics
@@ -3604,8 +3889,8 @@ try {
     }
   );
 
-  // GET /api/courses/:id/analytics/progress
-  // Devuelve promedio por evaluación (agrupada por unit) y tendencia general
+  // GET /api/courses/:id/analytics/progress?groupBy=name|name+unit|name+section|name+unit+section
+  // Devuelve promedio por evaluación con agrupación configurable
   app.get(
     "/api/courses/:id/analytics/progress",
     authenticate,
@@ -3623,13 +3908,28 @@ try {
         if (!isTeacher && req.user.perfil !== "Administrador")
           return res.status(403).json({ message: "No autorizado" });
 
+        // Parse groupBy parameter: 'name' | 'name+unit' | 'name+section' | 'name+unit+section'
+        const groupBy = String(req.query.groupBy || "name").trim();
+        const validGroupings = [
+          "name",
+          "name+unit",
+          "name+section",
+          "name+unit+section",
+        ];
+        if (!validGroupings.includes(groupBy)) {
+          return res.status(400).json({
+            message: `Parámetro groupBy inválido. Use: ${validGroupings.join(
+              ", "
+            )}`,
+          });
+        }
+
         const materials = (course.materials || []).filter(
           (m) => m.status === "published"
         );
-        const grouped = groupMaterialsByUnit(materials);
+        const grouped = groupMaterialsByEvaluation(materials, groupBy);
         const evaluations = [];
         let allScores = [];
-        let orderIndex = 0;
 
         for (const [key, arr] of grouped.entries()) {
           // arr: [{ material, index }]
@@ -3644,6 +3944,7 @@ try {
           const avg = valid.reduce((sum, o) => sum + o.score, 0) / valid.length;
           const avgRounded = Math.round(avg * 10) / 10;
           allScores.push(...valid.map((v) => v.score));
+
           // Buscar fecha: publishedAt más reciente
           const dates = valid
             .map((v) => v.material.publishedAt)
@@ -3652,16 +3953,32 @@ try {
             dates.length > 0
               ? new Date(Math.min(...dates.map((d) => new Date(d).getTime())))
               : null;
+
+          // Parse key to extract components
+          const keyParts = key.split("::");
+          let evalName = keyParts[0];
+          let unit = null;
+          let sectionCode = null;
+
+          if (groupBy === "name+unit") {
+            unit = keyParts[1] !== "sin-unidad" ? keyParts[1] : null;
+          } else if (groupBy === "name+section") {
+            sectionCode = keyParts[1] !== "sin-seccion" ? keyParts[1] : null;
+          } else if (groupBy === "name+unit+section") {
+            unit = keyParts[1] !== "sin-unidad" ? keyParts[1] : null;
+            sectionCode = keyParts[2] !== "sin-seccion" ? keyParts[2] : null;
+          }
+
           evaluations.push({
             key,
-            unit: valid[0].material.unit || null,
+            evaluationName: evalName.startsWith("idx:") ? null : evalName,
+            unit: unit || valid[0].material.unit || null,
+            sectionCode: sectionCode || valid[0].material.sectionCode || null,
             index: valid[0].index, // primer índice observado (referencial)
             publishedAt,
             averageScore: avgRounded,
             studentCount: valid.length,
-            evaluationName: valid[0].material.evaluationName || null,
           });
-          orderIndex++;
         }
 
         // Ordenar por fecha de publicación si disponible, si no por index
@@ -3681,16 +3998,18 @@ try {
         const trend = evaluations.map((e, i) => ({
           index: i,
           score: e.averageScore,
+          label: e.evaluationName || `Eval ${i + 1}`,
         }));
 
         return res.json({
           courseId: req.params.id,
+          groupBy,
           evaluations,
           overallAverage,
           trend,
           assumptions: {
-            grouping: "unit",
-            note: "Se utiliza 'unit' para agrupar materiales publicados y calcular progreso del curso.",
+            grouping: groupBy,
+            note: `Agrupación configurada: ${groupBy}. Se procesan solo materiales publicados.`,
           },
         });
       } catch (err) {
@@ -3702,5 +4021,34 @@ try {
 } catch (e) {
   console.error("Analytics helpers not loaded", e && (e.message || e));
 }
+
+// Endpoint para consultar el estado de la cola de Gemini
+app.get("/api/gemini-queue/stats", authenticate, async (req, res) => {
+  try {
+    const stats = geminiQueue.getStats();
+    return res.json(stats);
+  } catch (err) {
+    console.error("Error getting queue stats:", err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// Endpoint para limpiar la cola (solo admin)
+app.post("/api/gemini-queue/clear", authenticate, async (req, res) => {
+  try {
+    if (req.user.perfil !== "Administrador") {
+      return res
+        .status(403)
+        .json({ message: "Solo administradores pueden limpiar la cola" });
+    }
+    const cleared = geminiQueue.clear();
+    return res.json({
+      message: `${cleared} solicitudes eliminadas de la cola`,
+    });
+  } catch (err) {
+    console.error("Error clearing queue:", err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+});
 
 app.listen(PORT, () => console.log(`Server listening on ${PORT}`));

@@ -36,6 +36,7 @@ export interface EvaluationAnalytics {
 export interface CourseProgressItem {
   key: string;
   unit?: string | null;
+  sectionCode?: string | null;
   index: number;
   publishedAt?: string | null;
   averageScore: number;
@@ -45,9 +46,11 @@ export interface CourseProgressItem {
 
 export interface CourseProgress {
   courseId: string;
+  groupBy: string;
   evaluations: CourseProgressItem[];
   overallAverage: number | null;
-  trend: { index: number; score: number }[];
+  trend: { index: number; score: number; label: string }[];
+  assumptions?: { grouping: string; note?: string };
 }
 
 // Cohort (group) analytics by evaluationName (+ optional section)
@@ -107,11 +110,17 @@ export async function getEvaluationAnalytics(
 
 export async function getCourseProgress(
   courseId: string,
-  token: string
+  token: string,
+  groupBy: string = "name"
 ): Promise<CourseProgress> {
-  const r = await fetch(`${BASE}/api/courses/${courseId}/analytics/progress`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const r = await fetch(
+    `${BASE}/api/courses/${courseId}/analytics/progress?groupBy=${encodeURIComponent(
+      groupBy
+    )}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
     throw new Error(d.message || "Error al cargar progreso del curso");

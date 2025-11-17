@@ -159,9 +159,52 @@ function groupMaterialsByUnit(materials) {
   return groups; // Map<groupKey, [{material, index}]>
 }
 
+// Group materials by evaluation name, optionally including unit and/or section
+// groupBy: 'name' | 'name+unit' | 'name+section' | 'name+unit+section'
+function groupMaterialsByEvaluation(materials, groupBy = "name") {
+  const groups = new Map();
+  for (let i = 0; i < materials.length; i++) {
+    const m = materials[i];
+    const evalName = m.evaluationName ? String(m.evaluationName).trim() : null;
+
+    if (!evalName) {
+      // Sin nombre de evaluación, usar índice como fallback
+      const key = `idx:${i}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ material: m, index: i });
+      continue;
+    }
+
+    let key = evalName;
+
+    if (groupBy === "name+unit" || groupBy === "name+unit+section") {
+      const unit = m.unit ? String(m.unit).trim() : "sin-unidad";
+      key = `${evalName}::${unit}`;
+    }
+
+    if (groupBy === "name+section" || groupBy === "name+unit+section") {
+      const section = m.sectionCode
+        ? String(m.sectionCode).trim()
+        : "sin-seccion";
+      if (groupBy === "name+section") {
+        key = `${evalName}::${section}`;
+      } else {
+        // name+unit+section
+        const unit = m.unit ? String(m.unit).trim() : "sin-unidad";
+        key = `${evalName}::${unit}::${section}`;
+      }
+    }
+
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ material: m, index: i });
+  }
+  return groups; // Map<groupKey, [{material, index}]>
+}
+
 module.exports = {
   computeFinalScore,
   buildDistribution,
   aggregateCriteria,
   groupMaterialsByUnit,
+  groupMaterialsByEvaluation,
 };

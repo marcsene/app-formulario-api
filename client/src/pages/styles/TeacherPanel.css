@@ -269,7 +269,6 @@
   /* backdrop-filter: blur(4px); */
 }
 .modal {
-  background: var(--card-bg);
   color: var(--text-dark);
   width: 700px;
   max-width: 90%;

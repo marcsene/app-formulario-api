@@ -1,4 +1,4 @@
-// Script: analyze the latest 'Propuesta_Sistema_Clínico' file in server/uploads
+// Script: analyze the latest document file in server/uploads
 // Usage: node ai-analyze-upload.js [optional prompt override]
 
 require("dotenv").config();
@@ -14,13 +14,11 @@ function normalizeName(s) {
     .toLowerCase();
 }
 
-function findProposalCandidates() {
+function findLatestDocument() {
   if (!fs.existsSync(uploadsDir)) return [];
   const files = fs.readdirSync(uploadsDir).filter((f) => {
     const n = normalizeName(f);
-    return (
-      n.includes("propuesta") && n.includes("sistema") && n.includes("clin")
-    );
+    return n.endsWith(".pdf") || n.endsWith(".docx") || n.endsWith(".doc");
   });
   // attach mtime for sorting
   const withMtime = files
@@ -106,10 +104,10 @@ async function callModel(promptText) {
 
 (async () => {
   try {
-    const candidates = findProposalCandidates();
+    const candidates = findLatestDocument();
     if (!candidates || candidates.length === 0) {
       console.error(
-        'No se encontró archivo que contenga "Propuesta_Sistema_Clínico" en',
+        "No se encontró ningún documento (pdf, docx, doc) en",
         uploadsDir
       );
       process.exit(1);
@@ -146,10 +144,14 @@ async function callModel(promptText) {
     const userPromptArg = process.argv.slice(2).join(" ").trim();
     const instruction =
       userPromptArg ||
-      '¿Qué opinas de esta propuesta? Resume en 2 frases; lista fortalezas, debilidades y sugerencias específicas de mejora (bullets). Devuelve SOLO un JSON válido con las llaves: {"summary": "..", "strengths": [...], "weaknesses": [...], "suggestions": [...] }';
+      `Eres un evaluador experto de documentos técnicos y académicos. Tu rol es ser MUY ESTRICTO y crítico. Analiza la siguiente propuesta desde una perspectiva rigurosa.
 
-    const title = path.basename(usedFile || "propuesta");
-    const promptText = `A continuación tienes el texto extraído de una propuesta titulada '${title}'.\n\n--- TEXTO EXTRAIDO ---\n${text.substring(
+      Evalúa la calidad general del documento. No asignes una evaluación positiva a menos que la propuesta realmente lo merezca y supere las expectativas. Sé muy crítico con la calidad del contenido, la estructura y la claridad.
+
+      Proporciona un análisis cualitativo. Devuelve SOLO un JSON válido con las llaves: {"summary": "..", "strengths": [...], "weaknesses": [...], "suggestions": [...] }.`;
+
+    const title = path.basename(usedFile || "documento");
+    const promptText = `A continuación tienes el texto extraído de un documento titulado '${title}'.\n\n--- TEXTO EXTRAIDO ---\n${text.substring(
       0,
       12000
     )}\n\n--- INSTRUCCIONES AL MODELO ---\n${instruction}`;
