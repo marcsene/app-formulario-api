@@ -11,7 +11,6 @@ const jwt = require("jsonwebtoken");
 const User = require("./models/User");
 const Course = require("./models/Course");
 const AIFeedbackReport = require("./models/AIFeedbackReport");
-const Section = require("./models/Section");
 const Setting = require("./models/Setting");
 const Audit = require("./models/Audit");
 const multer = require("multer");
@@ -1841,142 +1840,6 @@ app.post(
 
 // ===== FIN SECCIÓN MANAGEMENT =====
 
-// --- Section collection endpoints (new model) ---
-// List sections (optionally filter by course id)
-app.get("/api/sections", async (req, res) => {
-  try {
-    const filter = {};
-    if (req.query.course) filter.course = req.query.course;
-    const sections = await Section.find(filter)
-      .populate("teachers", "nombre apellido correo")
-      .populate("students", "nombre apellido correo")
-      .limit(200);
-    return res.json(sections);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Error interno" });
-  }
-});
-
-// Get a section by id (with gradebook student info)
-app.get("/api/sections/:id", authenticate, async (req, res) => {
-  try {
-    const sec = await Section.findById(req.params.id).populate(
-      "teachers students gradebook.student",
-      "nombre apellido correo"
-    );
-    if (!sec) return res.status(404).json({ message: "Sección no encontrada" });
-
-    // If requester is Estudiante, only allow access if the student belongs to the section
-    if (req.user.perfil === "Estudiante") {
-      const belongs = (sec.students || []).some(
-        (s) => String(s._id || s) === String(req.user.id)
-      );
-      if (!belongs) return res.status(403).json({ message: "No autorizado" });
-    }
-
-    return res.json(sec);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Error interno" });
-  }
-});
-
-// Create a new Section (teacher or admin)
-app.post("/api/sections", authenticate, async (req, res) => {
-  try {
-    const { course: courseId, code, term } = req.body;
-    if (!courseId || !code) return res.status(400).json({ message: "course y code requeridos" });
-
-    // Basic check: allow only Docente or Administrador
-    if (req.user.perfil !== "Docente" && req.user.perfil !== "Administrador") {
-      return res.status(403).json({ message: "No autorizado" });
-    }
-
-    // Ensure no duplicate
-    const exists = await Section.findOne({ course: courseId, code }).exec();
-    if (exists) return res.status(409).json({ message: "Sección ya existe" });
-
-    const sec = new Section({ course: courseId, code, term, teachers: [req.user.id] });
-    await sec.save();
-    return res.status(201).json(sec);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Error interno" });
-  }
-});
-
-// Get gradebook for a section. Students see only their row; teachers/admins see all.
-app.get("/api/sections/:id/gradebook", authenticate, async (req, res) => {
-  try {
-    const sec = await Section.findById(req.params.id).populate("gradebook.student", "nombre apellido correo");
-    if (!sec) return res.status(404).json({ message: "Sección no encontrada" });
-
-    if (req.user.perfil === "Estudiante") {
-      const entry = (sec.gradebook || []).find((g) => String(g.student._id || g.student) === String(req.user.id));
-      return res.json({ gradebook: entry ? [entry] : [] });
-    }
-
-    // teachers/admins: return full gradebook
-    return res.json({ gradebook: sec.gradebook || [] });
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Error interno" });
-  }
-});
-
-// Add or update evaluation entry in gradebook for a student (teacher/admin only)
-app.post("/api/sections/:id/gradebook/:studentId", authenticate, express.json(), async (req, res) => {
-  try {
-    const sec = await Section.findById(req.params.id);
-    if (!sec) return res.status(404).json({ message: "Sección no encontrada" });
-
-    // Authorization: must be teacher of the section or admin
-    const isTeacher = (sec.teachers || []).some((t) => String(t) === String(req.user.id));
-    if (!isTeacher && req.user.perfil !== "Administrador") return res.status(403).json({ message: "No autorizado" });
-
-    const studentId = req.params.studentId;
-    const payload = req.body || {};
-    if (!payload.label && typeof payload.scorePercent !== 'number' && typeof payload.finalScore !== 'number') {
-      return res.status(400).json({ message: "Payload inválido" });
-    }
-
-    // find or create gradebook entry for student
-    let entry = (sec.gradebook || []).find((g) => String(g.student) === String(studentId));
-    if (!entry) {
-      entry = { student: studentId, evaluations: [] };
-      sec.gradebook = sec.gradebook || [];
-      sec.gradebook.push(entry);
-    }
-
-    // If payload includes evaluationId or label, create a new evaluation record
-    const evalRecord = {
-      evaluationId: payload.evaluationId || undefined,
-      label: payload.label || payload.label || "(sin etiqueta)",
-      scorePercent: typeof payload.scorePercent === 'number' ? payload.scorePercent : undefined,
-      finalScore: typeof payload.finalScore === 'number' ? payload.finalScore : undefined,
-      feedback: payload.feedback || null,
-      published: payload.published === true,
-      publishedAt: payload.published === true ? new Date() : undefined,
-      updatedAt: new Date(),
-    };
-
-    entry.evaluations = entry.evaluations || [];
-    entry.evaluations.push(evalRecord);
-
-    // recompute simple averages
-    if (typeof sec.recomputeAverages === 'function') sec.recomputeAverages();
-
-    await sec.save();
-    await sec.populate("gradebook.student", "nombre apellido correo");
-    return res.json({ ok: true, gradebook: entry });
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: "Error interno" });
-  }
-});
-
-
 // Migrate ramos from a specific user into Course documents.
 // Usage: POST /api/courses/migrate-user/:userId?removeAfter=true
 app.post("/api/courses/migrate-user/:userId", async (req, res) => {
@@ -2499,8 +2362,66 @@ app.post(
         `- Convierte tus puntajes discretos (0.0-7.0) a escala 0-100 para evaluationAssessment.\n` +
         `- La única fuente de verdad es el trabajo del estudiante vs la rúbrica.`;
 
-      // Call Gemini 2.5 Pro through queue to respect rate limits (2 req/min)
+      // If an alternate API endpoint is configured, use it (e.g., mock server)
       try {
+        const ALT_URL = process.env.GEMINI_API_URL;
+        if (ALT_URL) {
+          const payload = {
+            evaluationText: normEval,
+            rubricText: normRub,
+            prompt: promptText,
+            mode: "auto",
+            shape: "json",
+          };
+          const resp = await fetch(ALT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) {
+            const t = await resp.text().catch(() => "");
+            throw new Error(`ALT GEMINI_API_URL error ${resp.status}: ${t}`);
+          }
+          const data = await resp.json();
+          // Pack into a result-like shape to reuse parsing code path
+          const result = {
+            candidates: [
+              {
+                content: { parts: [{ text: JSON.stringify(data) }] },
+              },
+            ],
+          };
+          let textOut = JSON.stringify(data);
+          function extractJsonCandidate(t) {
+            if (!t || typeof t !== "string") return null;
+            try {
+              return JSON.parse(t);
+            } catch (e) {
+              return null;
+            }
+          }
+          let parsed = extractJsonCandidate(textOut);
+          const rawDebug = {
+            rawText: textOut,
+            rawCandidates: result.candidates,
+          };
+          material.aiResult = {
+            ok: !!parsed,
+            status: parsed ? 200 : 206,
+            body: result,
+            parsed,
+            raw: rawDebug,
+            promptUsed: promptText,
+            by: req.user && req.user.id,
+            analyzedAt: new Date(),
+            model: "ALT_URL",
+            generationConfig: null,
+          };
+          await course.save();
+          return res.json({ ok: true, material });
+        }
+
+        // Call Gemini through SDK and queue to respect rate limits (2 req/min)
         const { GoogleGenAI } = require("@google/genai");
         const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -2526,26 +2447,42 @@ app.post(
           );
         }
 
-        // Encolar la solicitud a Gemini 2.5 Pro para respetar rate limit
+        // Permitir override de modelo y parámetros desde el body
+        const reqModel = String(req.body.model || "").trim();
+        const modelToUse = reqModel || "gemini-2.5-pro";
+        const gcfg = {
+          temperature:
+            typeof req.body.temperature === "number" ? req.body.temperature : 0,
+          topK: typeof req.body.topK === "number" ? req.body.topK : 1,
+          topP: typeof req.body.topP === "number" ? req.body.topP : 0.5,
+          maxOutputTokens:
+            typeof req.body.maxOutputTokens === "number"
+              ? req.body.maxOutputTokens
+              : 2048,
+          candidateCount:
+            typeof req.body.candidateCount === "number"
+              ? req.body.candidateCount
+              : 1,
+          responseMimeType:
+            typeof req.body.responseMimeType === "string"
+              ? req.body.responseMimeType
+              : "application/json",
+        };
+
+        // Encolar la solicitud al modelo configurado
         const result = await geminiQueue.enqueue(
           async () => {
             return await ai.models.generateContent({
-              model: "gemini-2.5-pro",
+              model: modelToUse,
               contents: [{ role: "user", parts: contentParts }],
-              generationConfig: {
-                temperature: 0,
-                topK: 1,
-                topP: 0.5,
-                maxOutputTokens: 2048,
-                candidateCount: 1,
-                responseMimeType: "application/json",
-              },
+              generationConfig: gcfg,
             });
           },
           {
             type: "analyze",
             courseId: req.params.id,
             materialIndex: idx,
+            model: modelToUse,
           }
         );
 
@@ -2684,11 +2621,56 @@ app.post(
           promptUsed: promptText,
           by: req.user && req.user.id,
           analyzedAt: new Date(),
+          model: modelToUse,
+          generationConfig: gcfg,
         };
         await course.save();
         return res.json({ ok: true, material });
       } catch (aiErr) {
         console.error("AI analysis error", aiErr && (aiErr.message || aiErr));
+        if (process.env.GEMINI_API_URL) {
+          console.error("Falling back to GEMINI_API_URL due to error...");
+          try {
+            const resp = await fetch(process.env.GEMINI_API_URL, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                evaluationText: normEval,
+                rubricText: normRub,
+                prompt: promptText,
+                mode: "auto",
+                shape: "json",
+              }),
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              const result = {
+                candidates: [
+                  { content: { parts: [{ text: JSON.stringify(data) }] } },
+                ],
+              };
+              material.aiResult = {
+                ok: true,
+                status: 200,
+                body: result,
+                parsed: data,
+                raw: {
+                  rawText: JSON.stringify(data),
+                  rawCandidates: result.candidates,
+                },
+                promptUsed: promptText,
+                by: req.user && req.user.id,
+                analyzedAt: new Date(),
+                model: "ALT_URL",
+                generationConfig: null,
+              };
+              await course.save();
+              return res.json({ ok: true, material });
+            }
+          } catch (e) {
+            console.error("Fallback ALT_URL failed", e && (e.message || e));
+          }
+        }
         material.aiResult = {
           ok: false,
           error: aiErr && (aiErr.message || aiErr),
@@ -3583,57 +3565,121 @@ app.patch(
 
 // --- ADMIN: user management endpoints ---
 // Update user fields (nombre, apellido, perfil, rut)
-app.patch("/api/admin/users/:id", authenticate, express.json(), async (req, res) => {
-  try {
-    if (req.user.perfil !== "Administrador") return res.status(403).json({ message: "No autorizado" });
-    const userId = req.params.id;
-    const allowed = ["nombre", "apellido", "perfil", "rut", "active", "correo"];
-    const updates = {};
-    for (const k of allowed) {
-      if (req.body[k] !== undefined) updates[k] = req.body[k];
+app.patch(
+  "/api/admin/users/:id",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      if (req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+      const userId = req.params.id;
+      const allowed = [
+        "nombre",
+        "apellido",
+        "perfil",
+        "rut",
+        "active",
+        "correo",
+      ];
+      const updates = {};
+      for (const k of allowed) {
+        if (req.body[k] !== undefined) updates[k] = req.body[k];
+      }
+      if (Object.keys(updates).length === 0)
+        return res
+          .status(400)
+          .json({ message: "No hay campos para actualizar" });
+      const user = await User.findByIdAndUpdate(
+        userId,
+        { $set: updates },
+        { new: true }
+      ).select("-password");
+      if (!user)
+        return res.status(404).json({ message: "Usuario no encontrado" });
+      // audit
+      try {
+        await Audit.create({
+          type: "user.update",
+          entityType: "User",
+          entityId: String(user._id),
+          user: req.user.id,
+          data: { updates },
+        });
+      } catch (e) {}
+      return res.json({ ok: true, user });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
     }
-    if (Object.keys(updates).length === 0) return res.status(400).json({ message: "No hay campos para actualizar" });
-    const user = await User.findByIdAndUpdate(userId, { $set: updates }, { new: true }).select("-password");
-    if (!user) return res.status(404).json({ message: "Usuario no encontrado" });
-    // audit
-    try { await Audit.create({ type: 'user.update', entityType: 'User', entityId: String(user._id), user: req.user.id, data: { updates } }); } catch (e) {}
-    return res.json({ ok: true, user });
+  }
+);
+
+// Create a new user (admin only)
+app.post("/api/admin/users", authenticate, express.json(), async (req, res) => {
+  try {
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
+    const { nombre, apellido, rut, correo, perfil, password } = req.body;
+    if (!nombre || !apellido || !rut || !correo || !password)
+      return res.status(400).json({ message: "Faltan datos requeridos" });
+    // basic validations
+    if (!validateRut(rut))
+      return res.status(400).json({ message: "RUT inválido" });
+    if (!validatePassword(password))
+      return res.status(400).json({
+        message:
+          "Contraseña inválida (mínimo 8 caracteres con números y letras)",
+      });
+    const existing = await User.findOne({ correo });
+    if (existing)
+      return res.status(409).json({ message: "Correo ya registrado" });
+    const hashed = await bcrypt.hash(password, 10);
+    const user = new User({
+      nombre,
+      apellido,
+      rut,
+      correo,
+      perfil: perfil || "Estudiante",
+      password: hashed,
+    });
+    await user.save();
+    const out = await User.findById(user._id).select("-password");
+    try {
+      await Audit.create({
+        type: "user.create",
+        entityType: "User",
+        entityId: String(user._id),
+        user: req.user.id,
+        data: { correo, perfil },
+      });
+    } catch (e) {}
+    return res.status(201).json({ ok: true, user: out });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Error interno" });
   }
 });
 
-// Create a new user (admin only)
-app.post('/api/admin/users', authenticate, express.json(), async (req, res) => {
-  try {
-    if (req.user.perfil !== 'Administrador') return res.status(403).json({ message: 'No autorizado' });
-    const { nombre, apellido, rut, correo, perfil, password } = req.body;
-    if (!nombre || !apellido || !rut || !correo || !password) return res.status(400).json({ message: 'Faltan datos requeridos' });
-    // basic validations
-    if (!validateRut(rut)) return res.status(400).json({ message: 'RUT inválido' });
-    if (!validatePassword(password)) return res.status(400).json({ message: 'Contraseña inválida (mínimo 8 caracteres con números y letras)' });
-    const existing = await User.findOne({ correo });
-    if (existing) return res.status(409).json({ message: 'Correo ya registrado' });
-    const hashed = await bcrypt.hash(password, 10);
-    const user = new User({ nombre, apellido, rut, correo, perfil: perfil || 'Estudiante', password: hashed });
-    await user.save();
-    const out = await User.findById(user._id).select('-password');
-    try { await Audit.create({ type: 'user.create', entityType: 'User', entityId: String(user._id), user: req.user.id, data: { correo, perfil } }); } catch (e) {}
-    return res.status(201).json({ ok: true, user: out });
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
-  }
-});
-
 // Delete a user (irreversible) - admins only
 app.delete("/api/admin/users/:id", authenticate, async (req, res) => {
   try {
-    if (req.user.perfil !== "Administrador") return res.status(403).json({ message: "No autorizado" });
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
     const userId = req.params.id;
     const user = await User.findByIdAndDelete(userId);
-    if (!user) return res.status(404).json({ message: "Usuario no encontrado" });
+    if (!user)
+      return res.status(404).json({ message: "Usuario no encontrado" });
+    // audit delete
+    try {
+      await Audit.create({
+        type: "user.delete",
+        entityType: "User",
+        entityId: String(userId),
+        user: req.user.id,
+        data: { correo: user.correo, perfil: user.perfil },
+      });
+    } catch (e) {}
     return res.json({ ok: true, message: "Usuario eliminado" });
   } catch (err) {
     console.error(err);
@@ -3641,70 +3687,173 @@ app.delete("/api/admin/users/:id", authenticate, async (req, res) => {
   }
 });
 
-// Admin: get evaluations and feedbacks across sections (limited)
-app.get("/api/admin/evaluations", authenticate, async (req, res) => {
+// --- ADMIN: courses management endpoints ---
+// List all courses with basic aggregates
+app.get("/api/admin/courses", authenticate, async (req, res) => {
   try {
-    if (req.user.perfil !== "Administrador") return res.status(403).json({ message: "No autorizado" });
-    const sections = await Section.find({})
-      .limit(200)
-      .populate("course", "title")
-      .populate("gradebook.student", "nombre apellido correo rut");
-
-    // Map minimal structure for frontend
-    const data = sections.map((s) => ({
-      sectionId: s._id,
-      courseId: s.course?._id || null,
-      courseTitle: s.course?._doc?.title || (s.course && s.course.title) || "",
-      code: s.code,
-      title: s.title,
-      gradebook: (s.gradebook || []).map((g) => ({
-        student: g.student && { _id: g.student._id, nombre: g.student.nombre, apellido: g.student.apellido, correo: g.student.correo, rut: g.student.rut },
-        evaluations: g.evaluations || [],
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
+    const courses = await Course.find({})
+      .populate("teachers", "nombre apellido correo perfil")
+      .populate("students", "nombre apellido correo perfil")
+      .lean();
+    const out = courses.map((c) => ({
+      _id: c._id,
+      title: c.title,
+      code: c.code || null,
+      teachers: (c.teachers || []).map((t) => ({
+        _id: t._id,
+        nombre: t.nombre,
+        apellido: t.apellido,
+        correo: t.correo,
       })),
+      teacherCount: (c.teachers || []).length,
+      studentCount: (c.students || []).length,
+      materialsCount: Array.isArray(c.materials) ? c.materials.length : 0,
+      sectionsCount: Array.isArray(c.sections) ? c.sections.length : 0,
+      createdAt: c.createdAt || null,
     }));
-    return res.json({ total: data.length, sections: data });
+    return res.json({ total: out.length, courses: out });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: "Error interno" });
   }
 });
 
+// Create a new course (admin only)
+// Body: { title: string, code?: string, teacherIds?: string[] }
+app.post(
+  "/api/admin/courses",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      if (req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+      const { title, code, teacherIds } = req.body || {};
+      const finalTitle = String(title || "").trim();
+      if (!finalTitle)
+        return res.status(400).json({ message: "title es requerido" });
+      // Normalize / generate code if missing
+      let finalCode = String(code || "").trim();
+      if (!finalCode) {
+        const base = finalTitle
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-zA-Z0-9]+/g, "-")
+          .slice(0, 12)
+          .toUpperCase();
+        finalCode = base + "-" + Math.floor(100 + Math.random() * 900);
+      }
+      // Validate unique code (case-insensitive)
+      const existingByCode = await Course.findOne({
+        code: new RegExp("^" + finalCode + "$", "i"),
+      });
+      if (existingByCode)
+        return res.status(409).json({ message: "Código ya en uso" });
+      // Filter teacherIds
+      let teachers = Array.isArray(teacherIds)
+        ? teacherIds
+            .map((id) => String(id))
+            .filter((v, i, a) => v && a.indexOf(v) === i)
+        : [];
+      if (teachers.length > 0) {
+        const docentes = await User.find({
+          _id: { $in: teachers },
+          perfil: "Docente",
+        }).select("_id");
+        const docenteSet = new Set(docentes.map((d) => String(d._id)));
+        teachers = teachers.filter((t) => docenteSet.has(String(t)));
+      }
+      const course = new Course({
+        title: finalTitle,
+        code: finalCode,
+        teachers,
+      });
+      await course.save();
+      try {
+        await Audit.create({
+          type: "course.create",
+          entityType: "Course",
+          entityId: String(course._id),
+          user: req.user.id,
+          data: { title: finalTitle, code: finalCode, teachers },
+        });
+      } catch (e) {}
+      return res.status(201).json({
+        ok: true,
+        course: {
+          _id: course._id,
+          title: course.title,
+          code: course.code,
+          teachers,
+        },
+      });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
+  }
+);
+
 // --- ADMIN: settings endpoints ---
 // GET /api/admin/settings
-app.get('/api/admin/settings', authenticate, async (req, res) => {
+app.get("/api/admin/settings", authenticate, async (req, res) => {
   try {
-    if (req.user.perfil !== 'Administrador') return res.status(403).json({ message: 'No autorizado' });
-    let s = await Setting.findOne({ key: 'global' }).lean();
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
+    let s = await Setting.findOne({ key: "global" }).lean();
     if (!s) return res.json({ settings: {} });
     return res.json({ settings: s.value || {} });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 
 // PATCH /api/admin/settings  Body: { settings: { ... } }
-app.patch('/api/admin/settings', authenticate, express.json(), async (req, res) => {
-  try {
-    if (req.user.perfil !== 'Administrador') return res.status(403).json({ message: 'No autorizado' });
-    const newSettings = req.body && req.body.settings ? req.body.settings : null;
-    if (!newSettings) return res.status(400).json({ message: 'settings requerido en body' });
-    const upd = await Setting.findOneAndUpdate({ key: 'global' }, { $set: { value: newSettings } }, { upsert: true, new: true });
-    try { await Audit.create({ type: 'settings.update', entityType: 'Settings', entityId: String(upd._id), user: req.user.id, data: { settings: newSettings } }); } catch (e) {}
-    return res.json({ ok: true, settings: upd.value });
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+app.patch(
+  "/api/admin/settings",
+  authenticate,
+  express.json(),
+  async (req, res) => {
+    try {
+      if (req.user.perfil !== "Administrador")
+        return res.status(403).json({ message: "No autorizado" });
+      const newSettings =
+        req.body && req.body.settings ? req.body.settings : null;
+      if (!newSettings)
+        return res.status(400).json({ message: "settings requerido en body" });
+      const upd = await Setting.findOneAndUpdate(
+        { key: "global" },
+        { $set: { value: newSettings } },
+        { upsert: true, new: true }
+      );
+      try {
+        await Audit.create({
+          type: "settings.update",
+          entityType: "Settings",
+          entityId: String(upd._id),
+          user: req.user.id,
+          data: { settings: newSettings },
+        });
+      } catch (e) {}
+      return res.json({ ok: true, settings: upd.value });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ message: "Error interno" });
+    }
   }
-});
+);
 
 // --- ADMIN: metrics endpoint ---
-app.get('/api/admin/metrics', authenticate, async (req, res) => {
+app.get("/api/admin/metrics", authenticate, async (req, res) => {
   try {
-    if (req.user.perfil !== 'Administrador') return res.status(403).json({ message: 'No autorizado' });
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
     const usersCount = await User.countDocuments();
     // sum materials across courses
-    const courses = await Course.find().select('materials').lean();
+    const courses = await Course.find().select("materials").lean();
     let evaluationsCount = 0;
     for (const c of courses) {
       if (Array.isArray(c.materials)) evaluationsCount += c.materials.length;
@@ -3712,37 +3861,51 @@ app.get('/api/admin/metrics', authenticate, async (req, res) => {
     // errors and logins not tracked; return null or 0
     const errorsLast24h = 0;
     const loginsToday = 0;
-    return res.json({ usersCount, evaluationsCount, errorsLast24h, loginsToday });
+    return res.json({
+      usersCount,
+      evaluationsCount,
+      errorsLast24h,
+      loginsToday,
+    });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 
 // --- ADMIN: history / audit endpoints ---
 // GET /api/admin/history  -> list recent audits
-app.get('/api/admin/history', authenticate, async (req, res) => {
+app.get("/api/admin/history", authenticate, async (req, res) => {
   try {
-    if (req.user.perfil !== 'Administrador') return res.status(403).json({ message: 'No autorizado' });
-    const list = await Audit.find().sort({ createdAt: -1 }).limit(500).populate('user', 'nombre apellido correo').lean();
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
+    const list = await Audit.find()
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .populate("user", "nombre apellido correo")
+      .lean();
     return res.json({ total: list.length, history: list });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 
 // GET /api/admin/history/:id
-app.get('/api/admin/history/:id', authenticate, async (req, res) => {
+app.get("/api/admin/history/:id", authenticate, async (req, res) => {
   try {
-    if (req.user.perfil !== 'Administrador') return res.status(403).json({ message: 'No autorizado' });
+    if (req.user.perfil !== "Administrador")
+      return res.status(403).json({ message: "No autorizado" });
     const id = req.params.id;
-    const item = await Audit.findById(id).populate('user', 'nombre apellido correo').lean();
-    if (!item) return res.status(404).json({ message: 'Historia no encontrada' });
+    const item = await Audit.findById(id)
+      .populate("user", "nombre apellido correo")
+      .lean();
+    if (!item)
+      return res.status(404).json({ message: "Historia no encontrada" });
     return res.json({ history: item });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ message: 'Error interno' });
+    return res.status(500).json({ message: "Error interno" });
   }
 });
 
@@ -4594,6 +4757,7 @@ app.patch(
 
       const allowedFields = isAdmin ? allowedAdminFields : allowedTeacherFields;
 
+      const originalStatus = report.status;
       Object.keys(req.body).forEach((key) => {
         if (allowedFields.includes(key)) {
           report[key] = req.body[key];
@@ -4608,6 +4772,31 @@ app.patch(
       }
 
       await report.save();
+      // audit events for status or updates
+      try {
+        if (isAdmin && req.body.status && req.body.status !== originalStatus) {
+          await Audit.create({
+            type:
+              req.body.status === "resolved"
+                ? "aiFeedbackReport.resolve"
+                : req.body.status === "dismissed"
+                ? "aiFeedbackReport.dismiss"
+                : "aiFeedbackReport.statusChange",
+            entityType: "AIFeedbackReport",
+            entityId: String(report._id),
+            user: req.user.id,
+            data: { from: originalStatus, to: req.body.status },
+          });
+        } else {
+          await Audit.create({
+            type: "aiFeedbackReport.update",
+            entityType: "AIFeedbackReport",
+            entityId: String(report._id),
+            user: req.user.id,
+            data: { fields: Object.keys(req.body) },
+          });
+        }
+      } catch (e) {}
 
       return res.json({
         message: "Reporte actualizado exitosamente",
@@ -4643,8 +4832,18 @@ app.delete(
       }
 
       // Soft delete: mark as dismissed instead of actual deletion
+      const originalStatus = report.status;
       report.status = "dismissed";
       await report.save();
+      try {
+        await Audit.create({
+          type: "aiFeedbackReport.dismiss",
+          entityType: "AIFeedbackReport",
+          entityId: String(report._id),
+          user: req.user.id,
+          data: { from: originalStatus, to: "dismissed" },
+        });
+      } catch (e) {}
 
       return res.json({
         message: "Reporte marcado como desestimado",
@@ -4730,11 +4929,9 @@ app.get(
 app.get("/api/ai-feedback-reports", authenticate, async (req, res) => {
   try {
     if (req.user.perfil !== "Administrador") {
-      return res
-        .status(403)
-        .json({
-          message: "Solo administradores pueden ver todos los reportes",
-        });
+      return res.status(403).json({
+        message: "Solo administradores pueden ver todos los reportes",
+      });
     }
 
     const {

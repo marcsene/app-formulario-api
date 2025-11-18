@@ -1,14 +1,11 @@
 /* Admin panel styles — base on TeacherPanel.css but allowing admin-specific overrides */
 @import "./TeacherPanel.css";
 
-/* Container adjustments for AdminPanel (centered, wider) */
-.login-container {
-  max-width: 1100px;
-  margin: 0 auto;
+/* Root container */
+.admin-container {
   background: var(--panel-bg);
-  border-radius: 10px;
-  overflow: visible;
-  box-shadow: 0 4px 18px rgba(0,0,0,0.06);
+  color: var(--text-dark);
+  min-height: 100vh;
 }
 
 /* Reuse teacher-banner classes for consistent header */
@@ -16,55 +13,100 @@
   padding: 12px 20px;
 }
 
-/* Page title area inside the admin container */
+/* Page title, actions */
 .admin-header-body {
-  padding: 20px 28px;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 20px 28px 8px;
+  color: var(--text-dark);
+}
+.admin-header-body h1 {
+  margin: 0 0 12px 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.admin-header-body .ghost {
+  color: var(--text-dark);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.admin-header-body .ghost[disabled] {
+  opacity: 0.7;
+  cursor: default;
 }
 
-/* Table sensible defaults for user listing */
-.login-container table {
+/* Content wrapper similar to teacher-main */
+.admin-section {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 8px 28px 32px;
+}
+.admin-section h2 {
+  color: var(--text-dark);
+  margin: 0 0 12px 0;
+}
+
+/* Tables */
+.admin-container table {
   width: 100%;
   border-collapse: collapse;
   background: transparent;
 }
-.login-container th,
-.login-container td {
+.admin-container th,
+.admin-container td {
   text-align: left;
   padding: 12px 10px;
   border-bottom: 1px solid var(--surface);
   color: var(--text-dark);
 }
-.login-container th {
+.admin-container th {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-light);
 }
-.login-container tbody tr:hover {
-  background: rgba(0,0,0,0.03);
+.admin-container tbody tr:hover {
+  background: var(--surface);
 }
 
 /* Buttons */
-.login-container .primary,
-.login-container .btn-primary,
-.login-container .primary-button {
+.admin-container .primary,
+.admin-container .btn-primary,
+.admin-container .primary-button {
   background: var(--nav-bg);
-  color: white;
+  color: #fff;
   border: none;
   padding: 8px 12px;
   border-radius: 8px;
   cursor: pointer;
 }
-.login-container .ghost {
+.admin-container .ghost {
   background: transparent;
   border: 1px solid var(--border);
   padding: 8px 10px;
   border-radius: 8px;
+  color: var(--text-dark);
 }
 
-/* Responsive tweaks */
+/* Card used in dashboard small stats */
+.admin-container .small-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+/* Responsive */
 @media (max-width: 980px) {
-  .login-container { padding: 0 12px; }
-  .login-container th, .login-container td { padding: 10px 6px; }
+  .admin-header-body,
+  .admin-section {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .admin-container th,
+  .admin-container td {
+    padding: 10px 6px;
+  }
 }
 
 /* Small helper for inline error boxes in admin */
