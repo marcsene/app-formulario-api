@@ -8,6 +8,7 @@ import StudentScoresChart from "../components/analytics/StudentScoresChart";
 import CohortSummaryPanel from "../components/analytics/CohortSummaryPanel";
 import CriteriaAveragesTable from "../components/analytics/CriteriaAveragesTable";
 import IndividualStudentAnalysis from "../components/analytics/IndividualStudentAnalysis";
+import ReportAIErrorModal from "../components/ReportAIErrorModal";
 import { useEffect, useState, useMemo, memo } from "react";
 import {
   getCourseProgress,
@@ -241,6 +242,15 @@ export default function TeacherPanel() {
   const [overrideWeaknesses, setOverrideWeaknesses] = useState<string>("");
   const [overrideSuggestions, setOverrideSuggestions] = useState<string>("");
   const [savingOverride, setSavingOverride] = useState(false);
+
+  // AI Error Report state
+  const [reportAIModalOpen, setReportAIModalOpen] = useState(false);
+
+  // My Reports state
+  const [myReports, setMyReports] = useState<any[]>([]);
+  const [reportsLoading, setReportsLoading] = useState(false);
+  const [reportsFilter, setReportsFilter] = useState<string>("all"); // all, pending, under_review, resolved, dismissed
+  const [reportStats, setReportStats] = useState<any>(null);
 
   // Status management state
   const [currentStatus, setCurrentStatus] = useState<string>("pending_review");
@@ -1157,7 +1167,7 @@ export default function TeacherPanel() {
 
   const [materials, setMaterials] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<
-    "upload" | "history" | "students" | "analytics"
+    "upload" | "history" | "students" | "analytics" | "myReports"
   >("upload");
 
   // --- Analytics state ---
@@ -1192,6 +1202,79 @@ export default function TeacherPanel() {
     }
   }
 
+  // Fetch my AI feedback reports
+  async function fetchMyReports() {
+    try {
+      setReportsLoading(true);
+      const token = localStorage.getItem("token") || "";
+
+      // Build query params
+      const params = new URLSearchParams();
+      if (reportsFilter !== "all") {
+        params.append("status", reportsFilter);
+      }
+      if (selectedCourse) {
+        params.append("courseId", selectedCourse._id);
+      }
+
+      const queryString = params.toString();
+      const url = `http://localhost:4000/api/ai-feedback-reports/my-reports${
+        queryString ? `?${queryString}` : ""
+      }`;
+
+      console.log("[fetchMyReports] Fetching from:", url);
+      console.log("[fetchMyReports] Filter:", reportsFilter);
+      console.log("[fetchMyReports] Course:", selectedCourse?._id);
+
+      const [reportsRes, statsRes] = await Promise.all([
+        fetch(url, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch("http://localhost:4000/api/ai-feedback-reports/stats/summary", {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+
+      console.log(
+        "[fetchMyReports] Reports response status:",
+        reportsRes.status
+      );
+      console.log("[fetchMyReports] Stats response status:", statsRes.status);
+
+      if (reportsRes.ok) {
+        const data = await reportsRes.json();
+        console.log("[fetchMyReports] Reports data:", data);
+        // The endpoint returns { reports, totalCount, hasMore }, extract the reports array
+        const reportsList = data.reports || data;
+        setMyReports(Array.isArray(reportsList) ? reportsList : []);
+      } else {
+        const errorText = await reportsRes.text();
+        console.error(
+          "[fetchMyReports] Reports error:",
+          reportsRes.status,
+          errorText
+        );
+        setMyReports([]);
+      }
+
+      if (statsRes.ok) {
+        const stats = await statsRes.json();
+        console.log("[fetchMyReports] Stats data:", stats);
+        setReportStats(stats);
+      } else {
+        const errorText = await statsRes.text();
+        console.error(
+          "[fetchMyReports] Stats error:",
+          statsRes.status,
+          errorText
+        );
+      }
+    } catch (err) {
+      console.error("Error fetching reports:", err);
+      setMyReports([]);
+    } finally {
+      setReportsLoading(false);
+    }
+  }
+
   // Auto-refresh progress when course changes while on analytics tab
   useEffect(() => {
     if (activeTab === "analytics" && selectedCourse) {
@@ -1221,6 +1304,13 @@ export default function TeacherPanel() {
       }
     })();
   }, [selectedCourse]);
+
+  // Fetch reports when entering myReports tab or filter changes
+  useEffect(() => {
+    if (activeTab === "myReports") {
+      void fetchMyReports();
+    }
+  }, [activeTab, reportsFilter, selectedCourse]);
 
   // Student management state
   const [searchQuery, setSearchQuery] = useState("");
@@ -1716,6 +1806,12 @@ export default function TeacherPanel() {
                   }}
                 >
                   Analíticas
+                </button>
+                <button
+                  className={`tab ${activeTab === "myReports" ? "active" : ""}`}
+                  onClick={() => setActiveTab("myReports")}
+                >
+                  Mis Reportes
                 </button>
               </div>
 
@@ -3046,6 +3142,502 @@ export default function TeacherPanel() {
                   </div>
                 </div>
               )}
+
+              {/* Tab content: My Reports */}
+              {activeTab === "myReports" && (
+                <div className="tab-content">
+                  <div className="analytics-section">
+                    <h3 style={{ marginBottom: 20 }}>Mis Reportes de IA</h3>
+
+                    {/* Stats Summary */}
+                    {reportStats && (
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns:
+                            "repeat(auto-fit, minmax(180px, 1fr))",
+                          gap: 16,
+                          marginBottom: 24,
+                        }}
+                      >
+                        <div
+                          style={{
+                            padding: "20px",
+                            background:
+                              "linear-gradient(135deg, var(--accent)15, var(--accent)05)",
+                            borderRadius: 12,
+                            border: "1px solid var(--accent)30",
+                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 13,
+                              color: "var(--text-light)",
+                              marginBottom: 8,
+                              fontWeight: 500,
+                            }}
+                          >
+                            Total de Reportes
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 32,
+                              fontWeight: 700,
+                              color: "var(--accent)",
+                            }}
+                          >
+                            {reportStats.totalReports || 0}
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            padding: "20px",
+                            background:
+                              "linear-gradient(135deg, #fb923c15, #fb923c05)",
+                            borderRadius: 12,
+                            border: "1px solid #fb923c30",
+                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 13,
+                              color: "var(--text-light)",
+                              marginBottom: 8,
+                              fontWeight: 500,
+                            }}
+                          >
+                            Pendientes
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 32,
+                              fontWeight: 700,
+                              color: "#fb923c",
+                            }}
+                          >
+                            {reportStats.pendingReports || 0}
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            padding: "20px",
+                            background:
+                              "linear-gradient(135deg, #3b82f615, #3b82f605)",
+                            borderRadius: 12,
+                            border: "1px solid #3b82f630",
+                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 13,
+                              color: "var(--text-light)",
+                              marginBottom: 8,
+                              fontWeight: 500,
+                            }}
+                          >
+                            En Revisión
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 32,
+                              fontWeight: 700,
+                              color: "#3b82f6",
+                            }}
+                          >
+                            {reportStats.underReview || 0}
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            padding: "20px",
+                            background:
+                              "linear-gradient(135deg, #10b98115, #10b98105)",
+                            borderRadius: 12,
+                            border: "1px solid #10b98130",
+                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 13,
+                              color: "var(--text-light)",
+                              marginBottom: 8,
+                              fontWeight: 500,
+                            }}
+                          >
+                            Resueltos
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 32,
+                              fontWeight: 700,
+                              color: "#10b981",
+                            }}
+                          >
+                            {reportStats.resolvedReports || 0}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Filter */}
+                    <div style={{ marginBottom: 20 }}>
+                      <label style={{ marginRight: 10, fontWeight: 600 }}>
+                        Filtrar por estado:
+                      </label>
+                      <select
+                        value={reportsFilter}
+                        onChange={(e) => setReportsFilter(e.target.value)}
+                        style={{ padding: "8px 12px", borderRadius: 6 }}
+                      >
+                        <option value="all">Todos</option>
+                        <option value="pending">Pendientes</option>
+                        <option value="under_review">En Revisión</option>
+                        <option value="resolved">Resueltos</option>
+                        <option value="dismissed">Desestimados</option>
+                      </select>
+                    </div>
+
+                    {/* Loading state */}
+                    {reportsLoading && (
+                      <p
+                        style={{
+                          color: "var(--text-light)",
+                          padding: "40px 0",
+                          textAlign: "center",
+                        }}
+                      >
+                        Cargando reportes...
+                      </p>
+                    )}
+
+                    {/* Empty state */}
+                    {!reportsLoading && myReports.length === 0 && (
+                      <div
+                        style={{
+                          padding: "60px 20px",
+                          textAlign: "center",
+                          color: "var(--text-light)",
+                          background: "var(--surface)",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                        }}
+                      >
+                        <p style={{ fontSize: 16, marginBottom: 8 }}>
+                          No hay reportes aún
+                        </p>
+                        <p style={{ fontSize: 14 }}>
+                          Cuando encuentres un error en el análisis de la IA,
+                          usa el botón "Reportar error de IA" en el modal de
+                          análisis.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Reports List */}
+                    {!reportsLoading && myReports.length > 0 && (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 16,
+                        }}
+                      >
+                        {myReports.map((report: any) => {
+                          const statusColors: any = {
+                            pending: "var(--warning)",
+                            under_review: "var(--info)",
+                            resolved: "var(--success)",
+                            dismissed: "var(--text-light)",
+                          };
+
+                          const statusLabels: any = {
+                            pending: "Pendiente",
+                            under_review: "En Revisión",
+                            resolved: "Resuelto",
+                            dismissed: "Desestimado",
+                          };
+
+                          const priorityColors: any = {
+                            low: "#4ade80",
+                            medium: "#fb923c",
+                            high: "#f87171",
+                            critical: "#dc2626",
+                          };
+
+                          const priorityLabels: any = {
+                            low: "Baja",
+                            medium: "Media",
+                            high: "Alta",
+                            critical: "Crítica",
+                          };
+
+                          const issueTypeLabels: any = {
+                            incorrect_score: "Nota incorrecta",
+                            incorrect_criteria_assessment:
+                              "Evaluación de criterio incorrecta",
+                            missing_context: "Falta contexto",
+                            wrong_interpretation: "Interpretación errónea",
+                            hallucination: "Alucinación",
+                            other: "Otro",
+                          };
+
+                          return (
+                            <div
+                              key={report._id}
+                              style={{
+                                padding: 20,
+                                background: "var(--card-bg)",
+                                borderRadius: 8,
+                                border: "1px solid var(--border)",
+                              }}
+                            >
+                              {/* Header */}
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "flex-start",
+                                  marginBottom: 12,
+                                }}
+                              >
+                                <div style={{ flex: 1 }}>
+                                  <h4
+                                    style={{
+                                      margin: "0 0 4px 0",
+                                      fontSize: 16,
+                                    }}
+                                  >
+                                    {report.evaluationName ||
+                                      "Evaluación sin nombre"}
+                                  </h4>
+                                  <div
+                                    style={{
+                                      fontSize: 13,
+                                      color: "var(--text-light)",
+                                    }}
+                                  >
+                                    {report.courseId?.title ||
+                                      report.courseId?.name ||
+                                      "Curso"}
+                                    {report.courseId?.code &&
+                                      ` (${report.courseId.code})`}
+                                    {report.unit && ` • ${report.unit}`}
+                                    {report.sectionCode &&
+                                      ` • Sección ${report.sectionCode}`}
+                                  </div>
+                                </div>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    gap: 8,
+                                    alignItems: "center",
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      padding: "4px 10px",
+                                      borderRadius: 12,
+                                      fontSize: 12,
+                                      fontWeight: 600,
+                                      background: `${
+                                        statusColors[report.status]
+                                      }15`,
+                                      color: statusColors[report.status],
+                                      border: `1px solid ${
+                                        statusColors[report.status]
+                                      }40`,
+                                    }}
+                                  >
+                                    {statusLabels[report.status] ||
+                                      report.status}
+                                  </span>
+                                  <span
+                                    style={{
+                                      padding: "4px 10px",
+                                      borderRadius: 12,
+                                      fontSize: 12,
+                                      fontWeight: 600,
+                                      background: `${
+                                        priorityColors[report.priority]
+                                      }15`,
+                                      color: priorityColors[report.priority],
+                                      border: `1px solid ${
+                                        priorityColors[report.priority]
+                                      }40`,
+                                    }}
+                                  >
+                                    {priorityLabels[report.priority] ||
+                                      report.priority}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Issue Type */}
+                              <div style={{ marginBottom: 12 }}>
+                                <strong
+                                  style={{
+                                    fontSize: 13,
+                                    color: "var(--text-dark)",
+                                  }}
+                                >
+                                  Tipo de problema:{" "}
+                                </strong>
+                                <span
+                                  style={{
+                                    fontSize: 13,
+                                    color: "var(--text-light)",
+                                  }}
+                                >
+                                  {issueTypeLabels[report.issueType] ||
+                                    report.issueType}
+                                </span>
+                              </div>
+
+                              {/* Description */}
+                              <div style={{ marginBottom: 12 }}>
+                                <strong
+                                  style={{
+                                    fontSize: 13,
+                                    color: "var(--text-dark)",
+                                    display: "block",
+                                    marginBottom: 4,
+                                  }}
+                                >
+                                  Descripción:
+                                </strong>
+                                <p
+                                  style={{
+                                    fontSize: 14,
+                                    color: "var(--text-dark)",
+                                    margin: 0,
+                                    lineHeight: 1.5,
+                                  }}
+                                >
+                                  {report.issueDescription}
+                                </p>
+                              </div>
+
+                              {/* Affected Criteria */}
+                              {report.affectedCriteria &&
+                                report.affectedCriteria.length > 0 && (
+                                  <div style={{ marginBottom: 12 }}>
+                                    <strong
+                                      style={{
+                                        fontSize: 13,
+                                        color: "var(--text-dark)",
+                                      }}
+                                    >
+                                      Criterios afectados:{" "}
+                                    </strong>
+                                    <span
+                                      style={{
+                                        fontSize: 13,
+                                        color: "var(--text-light)",
+                                      }}
+                                    >
+                                      {report.affectedCriteria.join(", ")}
+                                    </span>
+                                  </div>
+                                )}
+
+                              {/* Admin Notes (if resolved) */}
+                              {report.status === "resolved" &&
+                                report.adminNotes && (
+                                  <div
+                                    style={{
+                                      marginTop: 12,
+                                      padding: 12,
+                                      background: "var(--success)10",
+                                      borderRadius: 6,
+                                      border: "1px solid var(--success)30",
+                                    }}
+                                  >
+                                    <strong
+                                      style={{
+                                        fontSize: 13,
+                                        color: "var(--success)",
+                                        display: "block",
+                                        marginBottom: 4,
+                                      }}
+                                    >
+                                      Respuesta del administrador:
+                                    </strong>
+                                    <p
+                                      style={{
+                                        fontSize: 13,
+                                        color: "var(--text-dark)",
+                                        margin: 0,
+                                      }}
+                                    >
+                                      {report.adminNotes}
+                                    </p>
+                                    {report.resolution && (
+                                      <p
+                                        style={{
+                                          fontSize: 13,
+                                          color: "var(--text-light)",
+                                          margin: "8px 0 0 0",
+                                        }}
+                                      >
+                                        <strong>Resolución:</strong>{" "}
+                                        {report.resolution}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+
+                              {/* Footer */}
+                              <div
+                                style={{
+                                  marginTop: 12,
+                                  paddingTop: 12,
+                                  borderTop: "1px solid var(--border)",
+                                  fontSize: 12,
+                                  color: "var(--text-light)",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                }}
+                              >
+                                <span>
+                                  Creado:{" "}
+                                  {new Date(
+                                    report.createdAt
+                                  ).toLocaleDateString("es-ES", {
+                                    year: "numeric",
+                                    month: "short",
+                                    day: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                                {report.reviewedAt && (
+                                  <span>
+                                    Revisado:{" "}
+                                    {new Date(
+                                      report.reviewedAt
+                                    ).toLocaleDateString("es-ES", {
+                                      year: "numeric",
+                                      month: "short",
+                                      day: "numeric",
+                                    })}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
@@ -3230,6 +3822,18 @@ export default function TeacherPanel() {
                         }}
                       >
                         Editar nota/feedback
+                      </button>
+                      <button
+                        className="btn-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setReportAIModalOpen(true);
+                        }}
+                        style={{
+                          color: "var(--error-color, #ef4444)",
+                        }}
+                      >
+                        Reportar error de IA
                       </button>
                       {/* Rubric management within analysis modal */}
                       {!modalMaterial?.aiResult?.rubricApproved && (
@@ -5285,6 +5889,21 @@ export default function TeacherPanel() {
           </div>
         </div>
       )}
+
+      {/* AI Error Report Modal */}
+      <ReportAIErrorModal
+        isOpen={reportAIModalOpen}
+        onClose={() => setReportAIModalOpen(false)}
+        material={modalMaterial}
+        courseId={selectedCourse?._id || ""}
+        onReportSubmitted={() => {
+          console.log("Report submitted successfully");
+          // Reload reports if we're on that tab
+          if (activeTab === "myReports") {
+            void fetchMyReports();
+          }
+        }}
+      />
     </div>
   );
 }

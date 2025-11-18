@@ -10,6 +10,7 @@ const jwt = require("jsonwebtoken");
 
 const User = require("./models/User");
 const Course = require("./models/Course");
+const AIFeedbackReport = require("./models/AIFeedbackReport");
 const multer = require("multer");
 const fs = require("fs");
 const XLSX = require("xlsx");
@@ -17,7 +18,7 @@ const geminiQueue = require("./gemini-queue");
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "10mb" })); // Aumentado para soportar objetos grandes (originalAIResult, teacherOverride)
 
 const MONGO_URI =
   process.env.MONGO_URI ||
@@ -4048,6 +4049,456 @@ app.post("/api/gemini-queue/clear", authenticate, async (req, res) => {
   } catch (err) {
     console.error("Error clearing queue:", err);
     return res.status(500).json({ message: "Error interno" });
+  }
+});
+
+// ============================================================================
+// AI FEEDBACK REPORTS ENDPOINTS
+// ============================================================================
+
+// Create a new AI feedback report (Teachers only)
+app.post("/api/ai-feedback-reports", authenticate, async (req, res) => {
+  try {
+    if (req.user.perfil !== "Docente") {
+      return res
+        .status(403)
+        .json({ message: "Solo docentes pueden reportar errores de IA" });
+    }
+
+    const {
+      materialId,
+      courseId,
+      evaluationName,
+      unit,
+      sectionCode,
+      originalAIResult,
+      teacherOverride,
+      issueType,
+      issueDescription,
+      affectedCriteria,
+      expectedResult,
+      priority,
+      tags,
+    } = req.body;
+
+    // Validation
+    if (
+      !materialId ||
+      !courseId ||
+      !originalAIResult ||
+      !issueType ||
+      !issueDescription
+    ) {
+      const missing = [];
+      if (!materialId) missing.push("materialId");
+      if (!courseId) missing.push("courseId");
+      if (!originalAIResult) missing.push("originalAIResult");
+      if (!issueType) missing.push("issueType");
+      if (!issueDescription) missing.push("issueDescription");
+
+      console.error("[AI FEEDBACK] Missing required fields:", missing);
+      console.error(
+        "[AI FEEDBACK] Received body:",
+        JSON.stringify(req.body, null, 2)
+      );
+
+      return res.status(400).json({
+        message: `Faltan campos requeridos: ${missing.join(", ")}`,
+        missing,
+      });
+    }
+
+    // Verify teacher has access to this course
+    const course = await Course.findById(courseId);
+    if (!course) {
+      return res.status(404).json({ message: "Curso no encontrado" });
+    }
+
+    const teacherId = String(req.user._id || req.user.id);
+    const hasAccess = course.teachers.some(
+      (t) => String(t._id || t) === teacherId
+    );
+
+    if (!hasAccess) {
+      return res.status(403).json({ message: "No tienes acceso a este curso" });
+    }
+
+    // Get teacher name
+    const teacher = await User.findById(teacherId);
+    const reportedByName = teacher
+      ? `${teacher.nombre} ${teacher.apellido || ""}`.trim()
+      : "Docente";
+
+    // Create report
+    const report = new AIFeedbackReport({
+      materialId,
+      courseId,
+      reportedBy: teacherId,
+      reportedByName,
+      evaluationName,
+      unit,
+      sectionCode,
+      originalAIResult,
+      teacherOverride,
+      issueType,
+      issueDescription,
+      affectedCriteria: affectedCriteria || [],
+      expectedResult,
+      priority: priority || "medium",
+      tags: tags || [],
+      aiModelUsed: originalAIResult.model || "gemini-2.0-flash-exp",
+    });
+
+    await report.save();
+
+    console.log(
+      `[AI FEEDBACK] New report created: ${report._id} by ${reportedByName}`
+    );
+
+    return res.status(201).json({
+      message: "Reporte creado exitosamente",
+      reportId: report._id,
+      report,
+    });
+  } catch (err) {
+    console.error("Error creating AI feedback report:", err);
+    return res.status(500).json({ message: "Error al crear reporte" });
+  }
+});
+
+// Get reports for a specific teacher
+app.get(
+  "/api/ai-feedback-reports/my-reports",
+  authenticate,
+  async (req, res) => {
+    try {
+      if (req.user.perfil !== "Docente") {
+        return res
+          .status(403)
+          .json({ message: "Solo docentes pueden ver sus reportes" });
+      }
+
+      const { status, courseId, limit = 50, skip = 0 } = req.query;
+
+      const query = { reportedBy: req.user._id || req.user.id };
+
+      if (status) {
+        query.status = status;
+      }
+
+      if (courseId) {
+        query.courseId = courseId;
+      }
+
+      const reports = await AIFeedbackReport.find(query)
+        .sort({ createdAt: -1 })
+        .limit(parseInt(limit))
+        .skip(parseInt(skip))
+        .populate("courseId", "title code")
+        .lean();
+
+      const totalCount = await AIFeedbackReport.countDocuments(query);
+
+      return res.json({
+        reports,
+        totalCount,
+        hasMore: totalCount > parseInt(skip) + reports.length,
+      });
+    } catch (err) {
+      console.error("Error fetching teacher reports:", err);
+      return res.status(500).json({ message: "Error al obtener reportes" });
+    }
+  }
+);
+
+// Get a specific report by ID
+app.get(
+  "/api/ai-feedback-reports/:reportId",
+  authenticate,
+  async (req, res) => {
+    try {
+      const report = await AIFeedbackReport.findById(req.params.reportId)
+        .populate("courseId", "title code")
+        .populate("reportedBy", "nombre apellido correo")
+        .populate("reviewedBy", "nombre apellido correo")
+        .lean();
+
+      if (!report) {
+        return res.status(404).json({ message: "Reporte no encontrado" });
+      }
+
+      // Check permissions
+      const userId = String(req.user._id || req.user.id);
+      const isReporter = String(report.reportedBy._id) === userId;
+      const isAdmin = req.user.perfil === "Administrador";
+
+      if (!isReporter && !isAdmin) {
+        return res
+          .status(403)
+          .json({ message: "No tienes permiso para ver este reporte" });
+      }
+
+      return res.json(report);
+    } catch (err) {
+      console.error("Error fetching report:", err);
+      return res.status(500).json({ message: "Error al obtener reporte" });
+    }
+  }
+);
+
+// Update report (for teachers to add additional info)
+app.patch(
+  "/api/ai-feedback-reports/:reportId",
+  authenticate,
+  async (req, res) => {
+    try {
+      const report = await AIFeedbackReport.findById(req.params.reportId);
+
+      if (!report) {
+        return res.status(404).json({ message: "Reporte no encontrado" });
+      }
+
+      const userId = String(req.user._id || req.user.id);
+      const isReporter = String(report.reportedBy) === userId;
+      const isAdmin = req.user.perfil === "Administrador";
+
+      if (!isReporter && !isAdmin) {
+        return res
+          .status(403)
+          .json({ message: "No tienes permiso para editar este reporte" });
+      }
+
+      // Teachers can only update certain fields
+      const allowedTeacherFields = [
+        "issueDescription",
+        "affectedCriteria",
+        "expectedResult",
+        "tags",
+      ];
+
+      // Admins can update additional fields
+      const allowedAdminFields = [
+        ...allowedTeacherFields,
+        "status",
+        "priority",
+        "adminNotes",
+        "resolution",
+      ];
+
+      const allowedFields = isAdmin ? allowedAdminFields : allowedTeacherFields;
+
+      Object.keys(req.body).forEach((key) => {
+        if (allowedFields.includes(key)) {
+          report[key] = req.body[key];
+        }
+      });
+
+      // If admin is updating status to resolved
+      if (isAdmin && req.body.status === "resolved" && !report.resolvedAt) {
+        report.resolvedAt = new Date();
+        report.reviewedBy = userId;
+        report.reviewedAt = new Date();
+      }
+
+      await report.save();
+
+      return res.json({
+        message: "Reporte actualizado exitosamente",
+        report,
+      });
+    } catch (err) {
+      console.error("Error updating report:", err);
+      return res.status(500).json({ message: "Error al actualizar reporte" });
+    }
+  }
+);
+
+// Delete report (soft delete - only mark as dismissed)
+app.delete(
+  "/api/ai-feedback-reports/:reportId",
+  authenticate,
+  async (req, res) => {
+    try {
+      const report = await AIFeedbackReport.findById(req.params.reportId);
+
+      if (!report) {
+        return res.status(404).json({ message: "Reporte no encontrado" });
+      }
+
+      const userId = String(req.user._id || req.user.id);
+      const isReporter = String(report.reportedBy) === userId;
+      const isAdmin = req.user.perfil === "Administrador";
+
+      if (!isReporter && !isAdmin) {
+        return res
+          .status(403)
+          .json({ message: "No tienes permiso para eliminar este reporte" });
+      }
+
+      // Soft delete: mark as dismissed instead of actual deletion
+      report.status = "dismissed";
+      await report.save();
+
+      return res.json({
+        message: "Reporte marcado como desestimado",
+      });
+    } catch (err) {
+      console.error("Error deleting report:", err);
+      return res.status(500).json({ message: "Error al eliminar reporte" });
+    }
+  }
+);
+
+// Get reports statistics for a teacher
+app.get(
+  "/api/ai-feedback-reports/stats/summary",
+  authenticate,
+  async (req, res) => {
+    try {
+      if (
+        req.user.perfil !== "Docente" &&
+        req.user.perfil !== "Administrador"
+      ) {
+        return res.status(403).json({ message: "Acceso denegado" });
+      }
+
+      const userId = req.user._id || req.user.id;
+      const isAdmin = req.user.perfil === "Administrador";
+
+      // Build query based on role
+      const baseQuery = isAdmin ? {} : { reportedBy: userId };
+
+      const [
+        totalReports,
+        pendingReports,
+        resolvedReports,
+        byIssueType,
+        byPriority,
+      ] = await Promise.all([
+        AIFeedbackReport.countDocuments(baseQuery),
+        AIFeedbackReport.countDocuments({ ...baseQuery, status: "pending" }),
+        AIFeedbackReport.countDocuments({ ...baseQuery, status: "resolved" }),
+        AIFeedbackReport.aggregate([
+          { $match: baseQuery },
+          { $group: { _id: "$issueType", count: { $sum: 1 } } },
+          { $sort: { count: -1 } },
+        ]),
+        AIFeedbackReport.aggregate([
+          { $match: baseQuery },
+          { $group: { _id: "$priority", count: { $sum: 1 } } },
+          { $sort: { count: -1 } },
+        ]),
+      ]);
+
+      return res.json({
+        totalReports,
+        pendingReports,
+        resolvedReports,
+        underReview: await AIFeedbackReport.countDocuments({
+          ...baseQuery,
+          status: "under_review",
+        }),
+        dismissed: await AIFeedbackReport.countDocuments({
+          ...baseQuery,
+          status: "dismissed",
+        }),
+        byIssueType: byIssueType.reduce((acc, item) => {
+          acc[item._id] = item.count;
+          return acc;
+        }, {}),
+        byPriority: byPriority.reduce((acc, item) => {
+          acc[item._id] = item.count;
+          return acc;
+        }, {}),
+      });
+    } catch (err) {
+      console.error("Error fetching report stats:", err);
+      return res.status(500).json({ message: "Error al obtener estadísticas" });
+    }
+  }
+);
+
+// Admin endpoints (for future admin panel)
+// Get all reports (Admin only)
+app.get("/api/ai-feedback-reports", authenticate, async (req, res) => {
+  try {
+    if (req.user.perfil !== "Administrador") {
+      return res
+        .status(403)
+        .json({
+          message: "Solo administradores pueden ver todos los reportes",
+        });
+    }
+
+    const {
+      status,
+      issueType,
+      priority,
+      courseId,
+      reportedBy,
+      limit = 50,
+      skip = 0,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = req.query;
+
+    const query = {};
+
+    if (status) query.status = status;
+    if (issueType) query.issueType = issueType;
+    if (priority) query.priority = priority;
+    if (courseId) query.courseId = courseId;
+    if (reportedBy) query.reportedBy = reportedBy;
+
+    const sortOptions = {};
+    sortOptions[sortBy] = sortOrder === "asc" ? 1 : -1;
+
+    const reports = await AIFeedbackReport.find(query)
+      .sort(sortOptions)
+      .limit(parseInt(limit))
+      .skip(parseInt(skip))
+      .populate("courseId", "title code")
+      .populate("reportedBy", "nombre apellido correo")
+      .populate("reviewedBy", "nombre apellido correo")
+      .lean();
+
+    const totalCount = await AIFeedbackReport.countDocuments(query);
+
+    // Get aggregated stats for these filters
+    const stats = await AIFeedbackReport.aggregate([
+      { $match: query },
+      {
+        $group: {
+          _id: null,
+          avgPriority: {
+            $avg: {
+              $cond: [
+                { $eq: ["$priority", "critical"] },
+                4,
+                {
+                  $cond: [
+                    { $eq: ["$priority", "high"] },
+                    3,
+                    { $cond: [{ $eq: ["$priority", "medium"] }, 2, 1] },
+                  ],
+                },
+              ],
+            },
+          },
+          issueTypes: { $push: "$issueType" },
+        },
+      },
+    ]);
+
+    return res.json({
+      reports,
+      totalCount,
+      hasMore: totalCount > parseInt(skip) + reports.length,
+      stats: stats[0] || {},
+    });
+  } catch (err) {
+    console.error("Error fetching all reports:", err);
+    return res.status(500).json({ message: "Error al obtener reportes" });
   }
 });
 
