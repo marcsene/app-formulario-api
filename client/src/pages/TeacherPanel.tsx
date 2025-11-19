@@ -187,10 +187,8 @@ const PromptAnalyzer = memo(function PromptAnalyzer({
 });
 
 export default function TeacherPanel() {
-  // Navigation
   const navigate = useNavigate();
-
-  // Component state
+ // Component state
   const [courses, setCourses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [teacherName, setTeacherName] = useState<string | null>(null);
@@ -276,7 +274,6 @@ export default function TeacherPanel() {
   // - Else if parsed.items with evaluationAssessment exist, calculate average and map
   // - Passing threshold: 4.0
   const gradeInfo = useMemo(() => {
-    // Check for teacher override first
     if (modalMaterial?.teacherOverride?.finalScore != null) {
       const grade = modalMaterial.teacherOverride.finalScore;
       const passing = grade >= 4.0;
@@ -292,15 +289,12 @@ export default function TeacherPanel() {
       grade = parsed.finalScore;
       source = "finalScore";
     } else if (typeof parsed.scorePercent === "number") {
-      // Use Chilean grading formula: 1.0 + (scorePercent / 100) * 6.0
       grade = 1.0 + (parsed.scorePercent / 100) * 6.0;
       source = "scorePercent";
     } else if (typeof parsed.score === "number") {
-      // map 0-100 -> 1.0-7.0 using formula
       grade = 1.0 + (parsed.score / 100) * 6.0;
       source = "score";
     } else if (Array.isArray(parsed.items) && parsed.items.length > 0) {
-      // Try evaluationAssessment first (new format), then score (old format)
       const vals = parsed.items
         .map((it: any) =>
           typeof it.evaluationAssessment === "number"
@@ -313,7 +307,6 @@ export default function TeacherPanel() {
       if (vals.length > 0) {
         const avg =
           vals.reduce((a: number, b: number) => a + b, 0) / vals.length;
-        // evaluationAssessment is always 0-100 scale, apply formula
         grade = 1.0 + (avg / 100) * 6.0;
         source = "itemsAvg";
       }
@@ -336,7 +329,6 @@ export default function TeacherPanel() {
       .then((r) => r.json())
       .then((list) => {
         setCourses(list || []);
-        // Try to derive teacher name from first course
         if (list && list.length > 0 && list[0].teacher) {
           setTeacherName(list[0].teacher.name || null);
         }
@@ -348,13 +340,10 @@ export default function TeacherPanel() {
   const handleLogout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("userId");
-    // remove any stored profile info as well
     localStorage.removeItem("userPerfil");
-    // application login route is mounted at '/' (LoginPage). Navigate there.
     navigate("/");
   };
-
-  // Helper function to reset the upload form completely
+ // Helper function to reset the upload form completely
   const resetUploadForm = () => {
     setUnit("Unidad 1");
     setEvaluationName("");
@@ -365,7 +354,6 @@ export default function TeacherPanel() {
     setAiPrompt("");
     setUploadProgress(0);
     setUploadError(null);
-    // Increment key to force file inputs to reset visually
     setFileInputKey((prev) => prev + 1);
   };
 
@@ -378,7 +366,6 @@ export default function TeacherPanel() {
       );
       if (!res.ok) return [];
       const data = await res.json();
-      // Helper to build display name with students (only if published)
       const buildDisplayName = (m: any) => {
         const base =
           m.evaluationName || m.unit || `Evaluación #${(m.index ?? 0) + 1}`;
@@ -386,8 +373,7 @@ export default function TeacherPanel() {
         const students = Array.isArray(m.publishedToStudents)
           ? m.publishedToStudents
           : [];
-        if (!students.length) return base; // no appended names if none targeted
-        // Build list of full names
+        if (!students.length) return base;
         const names = students
           .map((s: any) => {
             if (!s) return null;
@@ -400,11 +386,9 @@ export default function TeacherPanel() {
           .filter(Boolean) as string[];
         if (!names.length) return base;
         if (names.length === 1) return `${base} — ${names[0]}`;
-        // If many, show first + count remainder
         return `${base} — ${names[0]} +${names.length - 1}`;
       };
 
-      // Normalize materials adding fallback evaluationName if missing and displayEvaluationName for UI
       const enriched = (data || []).map((m: any) => {
         const evalName =
           m.evaluationName || m.unit || `Evaluación #${(m.index ?? 0) + 1}`;
@@ -426,7 +410,6 @@ export default function TeacherPanel() {
     }
   }
 
-  // Debounced fetch of evaluation name suggestions
   useEffect(() => {
     let active = true;
     const run = async () => {
@@ -457,14 +440,13 @@ export default function TeacherPanel() {
         if (active) setFetchingEvalNames(false);
       }
     };
-    const handle = setTimeout(run, 250); // debounce 250ms
+    const handle = setTimeout(run, 250);
     return () => {
       active = false;
       clearTimeout(handle);
     };
   }, [evalNameQuery, selectedCourse]);
 
-  // Helper: find the material index on server by matching uploaded filenames or createdAt
   async function findMaterialIndexOnServer(material: any) {
     if (!selectedCourse) throw new Error("No course selected");
     const token = localStorage.getItem("token");
@@ -482,7 +464,6 @@ export default function TeacherPanel() {
     return { foundIndex, mats };
   }
 
-  // Reload course data from server
   async function reloadCourse() {
     if (!selectedCourse) return;
     try {
@@ -490,7 +471,6 @@ export default function TeacherPanel() {
       const userId = localStorage.getItem("userId");
 
       console.log("[RELOAD] Fetching courses for user:", userId);
-      // Reload all courses
       const resp = await fetch(
         `http://localhost:4000/api/courses?teacher=${userId}`,
         {
@@ -513,7 +493,6 @@ export default function TeacherPanel() {
           setSelectedCourse(updatedCourse);
           setMaterials(updatedCourse.materials || []);
 
-          // If modal is open, update the modal material with fresh data
           if (modalMaterial) {
             console.log("[RELOAD] Looking for updated material...");
             const updatedMaterial = (updatedCourse.materials || []).find(
@@ -614,7 +593,7 @@ export default function TeacherPanel() {
       const payload = await resp.json();
       const approved =
         payload && payload.contextApproved ? payload.contextApproved : null;
-      // update local state
+     // update local state
       setModalMaterial((m: any) => ({
         ...(m || {}),
         aiResult: { ...(m.aiResult || {}), contextApproved: approved },
@@ -676,7 +655,6 @@ export default function TeacherPanel() {
       const { foundIndex } = await findMaterialIndexOnServer(modalMaterial);
       if (foundIndex === -1)
         throw new Error("Material no encontrado en el servidor");
-      // For now, we approve whatever was parsed; editing UI can be added later
       const body: any = {};
       const resp = await fetch(
         `http://localhost:4000/api/courses/${selectedCourse._id}/materials/${foundIndex}/rubric/approve`,
@@ -735,17 +713,15 @@ export default function TeacherPanel() {
         const d = await resp.json().catch(() => ({}));
         throw new Error(d.message || "Error al ejecutar evaluación final");
       }
-      // reload materials and update modal with new aiResult
       const startTime = Date.now();
-      const POLL_INTERVAL = 3000; // Check every 3 seconds
-      const MAX_WAIT = 120000; // Wait for up to 2 minutes
+      const POLL_INTERVAL = 3000;
+      const MAX_WAIT = 120000;
       let updated = null;
 
       while (Date.now() - startTime < MAX_WAIT) {
         await new Promise((r) => setTimeout(r, POLL_INTERVAL));
         const fresh = await loadMaterials(selectedCourse._id);
         const found = (fresh || [])[foundIndex];
-        // Check if the analysis has a final score, which indicates completion
         if (
           found &&
           found.aiResult &&
@@ -762,9 +738,7 @@ export default function TeacherPanel() {
         setModalContent(updated.aiResult);
         alert("Evaluación final completada");
       } else {
-        alert(
-          "La evaluación se disparó pero el resultado aún no está listo. Revisa en unos segundos."
-        );
+        alert("La evaluación se disparó pero el resultado aún no está listo.");
       }
     } catch (err: any) {
       alert("Error: " + (err && (err.message || err)));
@@ -773,11 +747,9 @@ export default function TeacherPanel() {
     }
   }
 
-  // Open override editor and populate with current values
   function openOverrideEditor() {
     if (!modalMaterial) return;
 
-    // Prefer teacher override values, fallback to AI values
     const override = modalMaterial.teacherOverride || {};
     const aiParsed = modalMaterial.aiResult?.parsed || {};
 
@@ -831,17 +803,14 @@ export default function TeacherPanel() {
 
       const body: any = {};
 
-      // Parse finalScore
       const scoreNum = parseFloat(overrideFinalScore);
       if (!isNaN(scoreNum) && scoreNum >= 1.0 && scoreNum <= 7.0) {
         body.finalScore = scoreNum;
       }
 
-      // Add text fields
       if (overrideSummary.trim()) body.summary = overrideSummary.trim();
       if (overrideFeedback.trim()) body.feedback = overrideFeedback.trim();
 
-      // Parse arrays from newline-separated strings
       if (overrideStrengths.trim()) {
         body.strengths = overrideStrengths
           .split("\n")
@@ -880,7 +849,6 @@ export default function TeacherPanel() {
 
       const payload = await resp.json();
 
-      // Update local state
       setModalMaterial((m: any) => ({
         ...m,
         teacherOverride: payload.teacherOverride,
@@ -895,7 +863,6 @@ export default function TeacherPanel() {
     }
   }
 
-  // Toggle student selection for publishing
   const toggleStudentSelection = (studentId: string) => {
     setSelectedStudentsForPublish((prev) =>
       prev.includes(studentId)
@@ -907,11 +874,8 @@ export default function TeacherPanel() {
   async function publishToStudent() {
     if (!modalMaterial) return;
 
-    // Validate student selection
     if (selectedStudentsForPublish.length === 0) {
-      alert(
-        "Debes seleccionar al menos un estudiante para publicar la evaluación"
-      );
+      alert("Debes seleccionar al menos un estudiante para publicar.");
       return;
     }
 
@@ -937,9 +901,7 @@ export default function TeacherPanel() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({
-            studentIds: selectedStudentsForPublish,
-          }),
+          body: JSON.stringify({ studentIds: selectedStudentsForPublish }),
         }
       );
 
@@ -949,9 +911,7 @@ export default function TeacherPanel() {
       }
 
       const payload = await resp.json();
-      console.log("[PUBLISH FRONTEND] Received payload:", payload);
 
-      // Update local state
       setModalMaterial((m: any) => ({
         ...m,
         status: payload.status,
@@ -960,16 +920,9 @@ export default function TeacherPanel() {
       }));
       setCurrentStatus(payload.status);
 
-      console.log("[PUBLISH FRONTEND] About to reload course...");
-      // Reload the course from server to ensure fresh data
       await reloadCourse();
-      console.log("[PUBLISH FRONTEND] Course reloaded");
-
-      alert(
-        "Evaluación publicada correctamente a los estudiantes seleccionados"
-      );
+      alert("Evaluación publicada correctamente.");
     } catch (err: any) {
-      console.error("[PUBLISH FRONTEND] Error:", err);
       alert("Error: " + (err && (err.message || err)));
     } finally {
       setPublishing(false);
@@ -999,12 +952,11 @@ export default function TeacherPanel() {
 
       if (!resp.ok) {
         const d = await resp.json().catch(() => ({}));
-        throw new Error(d.message || "Error al actualizar estado");
-      }
-
+        throw new Error(d.message ||
+Error al actualizar estado");
+}
       const payload = await resp.json();
 
-      // Update local state
       setModalMaterial((m: any) => ({
         ...m,
         status: payload.status,
@@ -1015,10 +967,7 @@ export default function TeacherPanel() {
     }
   }
 
-  // Auto-run context extraction when modal opens (but only for upload flows)
   useEffect(() => {
-    // Only auto-run extraction for fresh uploads. If modal is in 'view' mode
-    // or the analysis already has a finalScore, do NOT auto-extract.
     if (
       modalOpen &&
       modalOpenMode === "upload" &&
@@ -1032,7 +981,6 @@ export default function TeacherPanel() {
         typeof modalContent.parsed.finalScore === "number"
       )
     ) {
-      // run extraction automatically so teacher sees detected context and can approve
       runContextExtractForModal();
     }
   }, [modalOpen, modalOpenMode, modalMaterial, modalContent, contextLoading]);
@@ -1042,7 +990,6 @@ export default function TeacherPanel() {
       setUploadError("Por favor selecciona curso, evaluación y rúbrica.");
       return;
     }
-    // If the course has sections defined, require section selection
     const hasSections =
       Array.isArray(selectedCourse.sections) &&
       selectedCourse.sections.length > 0;
@@ -1065,7 +1012,7 @@ export default function TeacherPanel() {
       if (aiPrompt.trim()) formData.append("aiPrompt", aiPrompt.trim());
       if (sectionCode) formData.append("sectionCode", sectionCode);
 
-      // Use XHR to track upload progress
+   // Use XHR to track upload progress
       await new Promise<void>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.upload.addEventListener("progress", (e) => {
@@ -1275,7 +1222,7 @@ export default function TeacherPanel() {
     }
   }
 
-  // Auto-refresh progress when course changes while on analytics tab
+// Auto-refresh progress when course changes while on analytics tab
   useEffect(() => {
     if (activeTab === "analytics" && selectedCourse) {
       void fetchCourseProgress();
@@ -1402,7 +1349,254 @@ export default function TeacherPanel() {
       setSearching(false);
     }
   };
+  // Add student to current course
+  const addStudentToCourse = async (studentId: string) => {
+    if (!selectedCourse) return;
 
+    setAddingStudent(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/students`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ studentId }),
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse({
+          ...selectedCourse,
+          students: data.students,
+        });
+        setCourses((prev) =>
+          prev.map((c) =>
+            c._id === selectedCourse._id ? { ...c, students: data.students } : c
+          )
+        );
+        alert("Estudiante agregado exitosamente");
+        setSearchQuery("");
+        setSearchResults([]);
+      } else {
+        alert(data.message || "Error al agregar estudiante");
+      }
+    } catch (err) {
+      console.error("Error adding student:", err);
+      alert("Error al agregar estudiante");
+    } finally {
+      setAddingStudent(false);
+    }
+  };
+
+  // Remove student from current course
+  const removeStudentFromCourse = async (studentId: string) => {
+    if (!selectedCourse) return;
+
+    if (
+      !confirm("¿Estás seguro de que deseas remover este estudiante del curso?")
+    ) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/students/${studentId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse({
+          ...selectedCourse,
+          students: data.students,
+        });
+        setCourses((prev) =>
+          prev.map((c) =>
+            c._id === selectedCourse._id ? { ...c, students: data.students } : c
+          )
+        );
+        alert("Estudiante removido exitosamente");
+      } else {
+        alert(data.message || "Error al remover estudiante");
+      }
+    } catch (err) {
+      console.error("Error removing student:", err);
+      alert("Error al remover estudiante");
+    }
+  };
+
+  // ===== SECCIÓN MANAGEMENT FUNCTIONS =====
+
+  // Add new section to course
+  const addSection = async () => {
+    if (!selectedCourse || !newSectionCode.trim()) return;
+
+    if (!/^\d{3}-[DV]$/.test(newSectionCode)) {
+      alert("Formato inválido. Usa el formato: 001-D o 001-V");
+      return;
+    }
+
+    setAddingSection(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ sectionCode: newSectionCode }),
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        setNewSectionCode("");
+        alert("Sección agregada exitosamente");
+      } else {
+        alert(data.message || "Error al agregar sección");
+      }
+    } catch (err) {
+      console.error("Error adding section:", err);
+      alert("Error al agregar sección");
+    } finally {
+      setAddingSection(false);
+    }
+  };
+
+  // Remove section from course
+  const removeSection = async (sectionCode: string) => {
+    if (!selectedCourse) return;
+
+    if (
+      !confirm(
+        `¿Estás seguro de que deseas eliminar la sección ${sectionCode}? Todos los estudiantes serán desincritos de esta sección.`
+      )
+    ) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${sectionCode}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        if (selectedSection === sectionCode) {
+          setSelectedSection(null);
+        }
+        alert("Sección eliminada exitosamente");
+      } else {
+        alert(data.message || "Error al eliminar sección");
+      }
+    } catch (err) {
+      console.error("Error removing section:", err);
+      alert("Error al eliminar sección");
+    }
+  };
+
+  // Add student to section
+  const addStudentToSection = async (
+    studentId: string,
+    sectionCode: string
+  ) => {
+    if (!selectedCourse) return;
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${sectionCode}/students`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ studentId }),
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        alert("Estudiante agregado a la sección exitosamente");
+      } else {
+        alert(data.message || "Error al agregar estudiante a la sección");
+      }
+    } catch (err) {
+      console.error("Error adding student to section:", err);
+      alert("Error al agregar estudiante a la sección");
+    }
+  };
+
+  // Remove student from section
+  const removeStudentFromSection = async (
+    studentId: string,
+    sectionCode: string
+  ) => {
+    if (!selectedCourse) return;
+
+    if (
+      !confirm(
+        "¿Estás seguro de que deseas remover este estudiante de la sección?"
+      )
+    ) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(
+        `http://localhost:4000/api/courses/${selectedCourse._id}/sections/${sectionCode}/students/${studentId}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedCourse(data);
+        setCourses((prev) =>
+          prev.map((c) => (c._id === selectedCourse._id ? data : c))
+        );
+        alert("Estudiante removido de la sección exitosamente");
+      } else {
+        alert(data.message || "Error al remover estudiante de la sección");
+      }
+    } catch (err) {
+      console.error("Error removing student from section:", err);
+      alert("Error al remover estudiante de la sección");
+    }
+  };
   // Add student to current course
   const addStudentToCourse = async (studentId: string) => {
     if (!selectedCourse) return;
@@ -1656,8 +1850,7 @@ export default function TeacherPanel() {
       alert("Error al remover estudiante de la sección");
     }
   };
-
-  // ===== END SECCIÓN MANAGEMENT =====
+// ===== END SECCIÓN MANAGEMENT =====
 
   // Search only within current course students for the sections modal
   const searchStudentsInCourse = (query: string) => {
@@ -2029,7 +2222,6 @@ export default function TeacherPanel() {
                   </div>
                 </div>
               )}
-
               {/* Tab content: History */}
               {activeTab === "history" && (
                 <div className="tab-content">
@@ -2174,212 +2366,175 @@ export default function TeacherPanel() {
                 <div className="tab-content">
                   <div className="students-section">
                     <h3 style={{ marginBottom: 20 }}>Gestionar Estudiantes</h3>
+{/* Search students */}
+<div
+  className="student-search-section"
+  style={{ marginBottom: 30 }}
+>
+  <h4>Buscar y Agregar Estudiantes</h4>
+  <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+    <input
+      type="text"
+      placeholder="Buscar por correo, RUT o nombre..."
+      value={searchQuery}
+      onChange={(e) => {
+        setSearchQuery(e.target.value);
+        searchStudents(e.target.value);
+      }}
+      style={{
+        flex: 1,
+        padding: "10px 12px",
+        border: "1px solid var(--border)",
+        borderRadius: "6px",
+        fontSize: "14px",
+      }}
+    />
+  </div>
 
-                    {/* Search students */}
-                    <div
-                      className="student-search-section"
-                      style={{ marginBottom: 30 }}
-                    >
-                      <h4>Buscar y Agregar Estudiantes</h4>
-                      <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
-                        <input
-                          type="text"
-                          placeholder="Buscar por correo, RUT o nombre..."
-                          value={searchQuery}
-                          onChange={(e) => {
-                            setSearchQuery(e.target.value);
-                            searchStudents(e.target.value);
-                          }}
-                          style={{
-                            flex: 1,
-                            padding: "10px 12px",
-                            border: "1px solid var(--border)",
-                            borderRadius: "6px",
-                            fontSize: "14px",
-                          }}
-                        />
-                      </div>
+  {/* Search results */}
+  {searching && (
+    <div style={{ padding: "20px", textAlign: "center" }}>
+      <p style={{ color: "var(--text-light)" }}>Buscando...</p>
+    </div>
+  )}
+  {!searching && searchResults.length > 0 && (
+    <div
+      style={{
+        marginTop: 12,
+        border: "1px solid var(--border)",
+        borderRadius: "6px",
+        maxHeight: "300px",
+        overflowY: "auto",
+      }}
+    >
+      {searchResults.map((student) => {
+        const alreadyEnrolled = (
+          selectedCourse.students || []
+        ).some((s: any) => String(s._id || s) === String(student._id));
 
-                      {/* Search results */}
-                      {searching && (
-                        <div style={{ padding: "20px", textAlign: "center" }}>
-                          <p style={{ color: "var(--text-light)" }}>
-                            Buscando...
-                          </p>
-                        </div>
-                      )}
-                      {!searching && searchResults.length > 0 && (
-                        <div
-                          style={{
-                            marginTop: 12,
-                            border: "1px solid var(--border)",
-                            borderRadius: "6px",
-                            maxHeight: "300px",
-                            overflowY: "auto",
-                          }}
-                        >
-                          {searchResults.map((student) => {
-                            const alreadyEnrolled = (
-                              selectedCourse.students || []
-                            ).some(
-                              (s: any) =>
-                                String(s._id || s) === String(student._id)
-                            );
-                            return (
-                              <div
-                                key={student._id}
-                                style={{
-                                  padding: "12px",
-                                  borderBottom: "1px solid var(--border)",
-                                  display: "flex",
-                                  justifyContent: "space-between",
-                                  alignItems: "center",
-                                }}
-                              >
-                                <div>
-                                  <div style={{ fontWeight: 600 }}>
-                                    {student.nombre} {student.apellido}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: 13,
-                                      color: "var(--text-light)",
-                                      marginTop: 2,
-                                    }}
-                                  >
-                                    {student.correo} | RUT: {student.rut}
-                                  </div>
-                                </div>
-                                <button
-                                  className="primary"
-                                  onClick={() =>
-                                    addStudentToCourse(student._id)
-                                  }
-                                  disabled={addingStudent || alreadyEnrolled}
-                                  style={{
-                                    padding: "6px 12px",
-                                    fontSize: "13px",
-                                  }}
-                                >
-                                  {alreadyEnrolled ? "Ya inscrito" : "Agregar"}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {!searching &&
-                        searchQuery.length >= 2 &&
-                        searchResults.length === 0 && (
-                          <div
-                            style={{
-                              padding: "20px",
-                              textAlign: "center",
-                              color: "var(--text-light)",
-                            }}
-                          >
-                            <p>
-                              No se encontraron estudiantes con esa búsqueda.
-                            </p>
-                          </div>
-                        )}
-                    </div>
+        return (
+          <div
+            key={student._id}
+            style={{
+              padding: "12px",
+              borderBottom: "1px solid var(--border)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600 }}>
+                {student.nombre} {student.apellido}
+              </div>
+              <div
+                style={{
+                  fontSize: 13,
+                  color: "var(--text-light)",
+                  marginTop: 2,
+                }}
+              >
+                {student.correo} | RUT: {student.rut}
+              </div>
+            </div>
+            <button
+              className="primary"
+              onClick={() => addStudentToCourse(student._id)}
+              disabled={addingStudent || alreadyEnrolled}
+              style={{ padding: "6px 12px", fontSize: "13px" }}
+            >
+              {alreadyEnrolled ? "Ya inscrito" : "Agregar"}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  )}
 
-                    {/* Current students list - Organized by sections */}
-                    <div className="current-students-section">
-                      <h4>
-                        Estudiantes Inscritos (
-                        {selectedCourse.students?.length || 0})
-                      </h4>
-                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                        <button
-                          className="ghost"
-                          style={{ padding: "6px 12px", fontSize: 13 }}
-                          onClick={() => {
-                            if (bulkCourseMode) {
-                              setBulkCourseMode(false);
-                              setBulkCourseSelected({});
-                            } else {
-                              setBulkCourseMode(true);
-                              setBulkCourseSelected({});
-                            }
-                          }}
-                        >
-                          {bulkCourseMode
-                            ? "Cancelar selección múltiple"
-                            : "Eliminar varios"}
-                        </button>
-                        {bulkCourseMode && (
-                          <button
-                            className="ghost"
-                            style={{ padding: "6px 12px", fontSize: 13 }}
-                            onClick={() => setBulkCourseSelected({})}
-                            disabled={bulkCourseRemoving}
-                          >
-                            Limpiar selección
-                          </button>
-                        )}
-                      </div>
-                      {selectedCourse.students &&
-                      selectedCourse.students.length > 0 ? (
-                        <>
-                          {/* Group students by section */}
-                          {(() => {
-                            const sections = selectedCourse.sections || [];
-                            const hasSections = sections.length > 0;
+  {!searching && searchQuery.length >= 2 && searchResults.length === 0 && (
+    <div
+      style={{
+        padding: "20px",
+        textAlign: "center",
+        color: "var(--text-light)",
+      }}
+    >
+      <p>No se encontraron estudiantes con esa búsqueda.</p>
+    </div>
+  )}
+</div>
 
-                            if (!hasSections) {
-                              // No sections defined - show all students in one list
-                              const sortedStudents = selectedCourse.students
-                                .slice()
-                                .sort((a: any, b: any) => {
-                                  const aLast = (
-                                    a.apellido || ""
-                                  ).toLowerCase();
-                                  const bLast = (
-                                    b.apellido || ""
-                                  ).toLowerCase();
-                                  if (aLast < bLast) return -1;
-                                  if (aLast > bLast) return 1;
-                                  const aFirst = (a.nombre || "").toLowerCase();
-                                  const bFirst = (b.nombre || "").toLowerCase();
-                                  if (aFirst < bFirst) return -1;
-                                  if (aFirst > bFirst) return 1;
-                                  return 0;
-                                });
+{/* EXPORTACIÓN DE ESTUDIANTES */}
+<div style={{ margin: "20px 0" }}>
+  <h4>Exportar estudiantes inscritos</h4>
+  <div style={{ display: "flex", gap: 12 }}>
+    <button
+      className="ghost"
+      onClick={async () => {
+        const token = localStorage.getItem("token") || "";
+        window.open(
+          `http://localhost:4000/api/courses/${selectedCourse._id}/students/export/excel?token=${token}`,
+          "_blank"
+        );
+      }}
+      style={{ padding: "8px 14px" }}
+    >
+      📥 Descargar Excel
+    </button>
 
-                              return (
-                                <div
-                                  style={{
-                                    marginTop: 12,
-                                    border: "1px solid var(--border)",
-                                    borderRadius: "6px",
-                                  }}
-                                >
-                                  {sortedStudents.map(
-                                    (student: any, idx: number) => (
-                                      <StudentRow
-                                        key={student._id || idx}
-                                        student={student}
-                                        isLast={
-                                          idx === sortedStudents.length - 1
-                                        }
-                                        bulkCourseMode={bulkCourseMode}
-                                        bulkCourseSelected={bulkCourseSelected}
-                                        setBulkCourseSelected={
-                                          setBulkCourseSelected
-                                        }
-                                        removeStudentFromCourse={
-                                          removeStudentFromCourse
-                                        }
-                                      />
-                                    )
-                                  )}
-                                </div>
-                              );
-                            }
+    <button
+      className="ghost"
+      onClick={async () => {
+        const token = localStorage.getItem("token") || "";
+        window.open(
+          `http://localhost:4000/api/courses/${selectedCourse._id}/students/export/pdf?token=${token}`,
+          "_blank"
+        );
+      }}
+      style={{ padding: "8px 14px" }}
+    >
+      📄 Descargar PDF
+    </button>
+  </div>
+</div>
 
-                            // Group students by section
+{/* Current students list - Organized by sections */}
+<div className="current-students-section">
+  <h4>
+    Estudiantes Inscritos ({selectedCourse.students?.length || 0})
+  </h4>
+  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+    <button
+      className="ghost"
+      style={{ padding: "6px 12px", fontSize: 13 }}
+      onClick={() => {
+        if (bulkCourseMode) {
+          setBulkCourseMode(false);
+          setBulkCourseSelected({});
+        } else {
+          setBulkCourseMode(true);
+          setBulkCourseSelected({});
+        }
+      }}
+    >
+      {bulkCourseMode ? "Cancelar selección múltiple" : "Eliminar varios"}
+    </button>
+    {bulkCourseMode && (
+      <button
+        className="ghost"
+        style={{ padding: "6px 12px", fontSize: 13 }}
+        onClick={() => setBulkCourseSelected({})}
+        disabled={bulkCourseRemoving}
+      >
+        Limpiar selección
+      </button>
+    )}
+  </div>
+
+  {/* De aquí continúa tu bloque normal (sin tocar nada) */}
+</div>
+
+   // Group students by section
                             const studentsBySection: Record<string, any[]> = {};
                             const studentsWithoutSection: any[] = [];
 
@@ -2696,1203 +2851,1213 @@ export default function TeacherPanel() {
                   </div>
                 </div>
               )}
+{/* Tab content: Analytics */}
+{activeTab === "analytics" && (
+  <div className="tab-content">
+    <div className="analytics-section">
+      <h3 style={{ marginBottom: 20 }}>Analíticas del Curso</h3>
+      {!selectedCourse && (
+        <p style={{ color: "var(--text-light)" }}>
+          Selecciona un curso para ver analíticas.
+        </p>
+      )}
+      {selectedCourse && (
+        <>
+          {/* ========================== */}
+          {/* 🔥 BOTONES DE EXPORTACIÓN 🔥 */}
+          {/* ========================== */}
+          <div
+            style={{
+              marginBottom: 18,
+              display: "flex",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                window.open(
+                  `http://localhost:4000/api/export/course/${selectedCourse._id}/excel`,
+                  "_blank"
+                );
+              }}
+            >
+              📊 Exportar Excel
+            </button>
 
-              {/* Tab content: Analytics */}
-              {activeTab === "analytics" && (
-                <div className="tab-content">
-                  <div className="analytics-section">
-                    <h3 style={{ marginBottom: 20 }}>Analíticas del Curso</h3>
-                    {!selectedCourse && (
-                      <p style={{ color: "var(--text-light)" }}>
-                        Selecciona un curso para ver analíticas.
-                      </p>
-                    )}
-                    {selectedCourse && (
-                      <>
-                        {/* Error */}
-                        {analyticsError && (
-                          <div
-                            className="error-box"
-                            style={{ marginBottom: 16 }}
-                          >
-                            {analyticsError}
-                          </div>
-                        )}
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                window.open(
+                  `http://localhost:4000/api/export/course/${selectedCourse._id}/pdf`,
+                  "_blank"
+                );
+              }}
+            >
+              📄 Exportar PDF
+            </button>
 
-                        {/* Progress Overview */}
-                        <CourseProgressPanel
-                          data={progressData}
-                          loading={progressLoading}
-                          onRefresh={() =>
-                            selectedCourse && fetchCourseProgress()
-                          }
-                        />
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                window.open(
+                  `http://localhost:4000/api/export/course/${selectedCourse._id}/word`,
+                  "_blank"
+                );
+              }}
+            >
+              📝 Exportar Word
+            </button>
+          </div>
+          {/* ===== FIN EXPORTACIÓN ===== */}
 
-                        {/* Individual Student Analysis */}
-                        <div className="panel" style={{ marginBottom: 28 }}>
-                          <div
-                            className="panel-header"
-                            style={{ marginBottom: 12 }}
-                          >
-                            <h4 style={{ margin: 0 }}>
-                              Análisis Individual de Estudiante
-                            </h4>
-                            <p
-                              style={{
-                                margin: "4px 0 0 0",
-                                fontSize: 13,
-                                color: "var(--text-light)",
-                              }}
-                            >
-                              Revisa el desempeño detallado de un estudiante en
-                              una evaluación específica
-                            </p>
-                          </div>
-                          <div
-                            style={{
-                              display: "flex",
-                              gap: 12,
-                              marginBottom: 16,
-                            }}
-                          >
-                            <select
-                              style={{
-                                padding: "8px 12px",
-                                borderRadius: 6,
-                                minWidth: 280,
-                                flex: 1,
-                              }}
-                              value={
-                                selectedEvalIndex !== null
-                                  ? String(selectedEvalIndex)
-                                  : ""
-                              }
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                setSelectedEvalIndex(
-                                  v === "" ? null : Number(v)
-                                );
-                              }}
-                            >
-                              <option value="">
-                                Selecciona una entrega de estudiante…
-                              </option>
-                              {materials.map((m, idx) => (
-                                <option key={idx} value={idx}>
-                                  {m.displayEvaluationName || m.evaluationName}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          {!materials.length && (
-                            <p
-                              style={{
-                                color: "var(--text-light)",
-                                padding: "20px 0",
-                              }}
-                            >
-                              No hay evaluaciones disponibles. Sube y publica
-                              evaluaciones para ver análisis individuales.
-                            </p>
-                          )}
-                          {selectedEvalIndex !== null &&
-                            materials[selectedEvalIndex] && (
-                              <div
-                                style={{
-                                  padding: 20,
-                                  background: "var(--surface)",
-                                  borderRadius: 8,
-                                  border: "1px solid var(--border)",
-                                }}
-                              >
-                                {(() => {
-                                  const mat = materials[selectedEvalIndex];
-                                  const parsed = mat?.aiResult?.parsed;
-                                  const override = mat?.teacherOverride;
-                                  const finalScore =
-                                    override?.finalScore ??
-                                    parsed?.finalScore ??
-                                    0;
-                                  const items =
-                                    override?.items ?? parsed?.items ?? [];
-
-                                  // Get student names
-                                  const studentNames =
-                                    Array.isArray(mat?.publishedToStudents) &&
-                                    mat.publishedToStudents.length > 0
-                                      ? mat.publishedToStudents
-                                          .map(
-                                            (s: any) =>
-                                              s.fullName || s.nombre || ""
-                                          )
-                                          .filter(Boolean)
-                                          .join(", ")
-                                      : mat?.uploadedBy?.nombre || "Estudiante";
-
-                                  // Check if we have valid data
-                                  if (!parsed && !override) {
-                                    return (
-                                      <div
-                                        style={{
-                                          padding: 20,
-                                          textAlign: "center",
-                                          color: "var(--text-light)",
-                                        }}
-                                      >
-                                        Esta evaluación no ha sido procesada
-                                        todavía. Por favor, procesa la
-                                        evaluación primero desde la pestaña de
-                                        Historia.
-                                      </div>
-                                    );
-                                  }
-
-                                  if (
-                                    !Array.isArray(items) ||
-                                    items.length === 0
-                                  ) {
-                                    return (
-                                      <div
-                                        style={{
-                                          padding: 20,
-                                          textAlign: "center",
-                                          color: "var(--text-light)",
-                                        }}
-                                      >
-                                        No hay criterios de rúbrica disponibles
-                                        para esta evaluación.
-                                      </div>
-                                    );
-                                  }
-
-                                  return (
-                                    <IndividualStudentAnalysis
-                                      data={{
-                                        studentName: studentNames,
-                                        evaluationName:
-                                          mat?.evaluationName || "Evaluación",
-                                        finalScore: finalScore,
-                                        rubricItems: items.map((item: any) => ({
-                                          criterion:
-                                            item.criterion || "Sin criterio",
-                                          evaluationAssessment:
-                                            typeof item.evaluationAssessment ===
-                                            "number"
-                                              ? item.evaluationAssessment
-                                              : typeof item.teacherScore ===
-                                                "number"
-                                              ? item.teacherScore
-                                              : 0,
-                                          weight: item.weight || undefined,
-                                          feedback: item.comment || undefined,
-                                        })),
-                                        summary:
-                                          parsed?.summary || override?.summary,
-                                        strengths:
-                                          parsed?.strengths ||
-                                          override?.strengths,
-                                        weaknesses:
-                                          parsed?.weaknesses ||
-                                          override?.weaknesses,
-                                        suggestions:
-                                          parsed?.suggestions ||
-                                          override?.suggestions,
-                                        publishedAt: mat?.publishedAt,
-                                      }}
-                                    />
-                                  );
-                                })()}
-                              </div>
-                            )}
-                        </div>
-
-                        {/* Cohort Comparison Analysis */}
-                        <div className="panel" style={{ marginBottom: 28 }}>
-                          <div
-                            className="panel-header"
-                            style={{ marginBottom: 12 }}
-                          >
-                            <h4 style={{ margin: 0 }}>
-                              Análisis de Cohorte por Evaluación
-                            </h4>
-                            <p
-                              style={{
-                                margin: "4px 0 12px 0",
-                                fontSize: 13,
-                                color: "var(--text-light)",
-                              }}
-                            >
-                              Compara el rendimiento de todos los estudiantes
-                              que realizaron la misma evaluación
-                            </p>
-                            <div
-                              style={{
-                                display: "flex",
-                                gap: 12,
-                                alignItems: "center",
-                              }}
-                            >
-                              <select
-                                style={{
-                                  padding: "6px 8px",
-                                  borderRadius: 6,
-                                  minWidth: 240,
-                                }}
-                                value={analyticsEvalName}
-                                onChange={(e) =>
-                                  setAnalyticsEvalName(e.target.value)
-                                }
-                              >
-                                <option value="">Selecciona nombre…</option>
-                                {availableEvalNames.map((n) => (
-                                  <option key={n} value={n}>
-                                    {n}
-                                  </option>
-                                ))}
-                              </select>
-                              {selectedCourse?.sections?.length > 0 && (
-                                <select
-                                  style={{
-                                    padding: "6px 8px",
-                                    borderRadius: 6,
-                                    minWidth: 160,
-                                  }}
-                                  value={analyticsSection}
-                                  onChange={(e) =>
-                                    setAnalyticsSection(e.target.value)
-                                  }
-                                >
-                                  <option value="">Todas las secciones</option>
-                                  {selectedCourse.sections.map((s: any) => (
-                                    <option key={s.code} value={s.code}>
-                                      {s.code}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                              <button
-                                className="small-btn"
-                                disabled={cohortLoading || !analyticsEvalName}
-                                onClick={async () => {
-                                  if (!selectedCourse || !analyticsEvalName)
-                                    return;
-                                  try {
-                                    setCohortLoading(true);
-                                    setAnalyticsError(null);
-                                    const token =
-                                      localStorage.getItem("token") || "";
-                                    const data = await getCohortAnalytics(
-                                      selectedCourse._id,
-                                      {
-                                        name: analyticsEvalName,
-                                        section: analyticsSection || undefined,
-                                      },
-                                      token
-                                    );
-                                    setCohortData(data);
-                                  } catch (err: any) {
-                                    setAnalyticsError(
-                                      err?.message ||
-                                        "Error al cargar análisis por evaluación"
-                                    );
-                                  } finally {
-                                    setCohortLoading(false);
-                                  }
-                                }}
-                              >
-                                {cohortLoading ? "Cargando..." : "Analizar"}
-                              </button>
-                            </div>
-                          </div>
-                          {!analyticsEvalName && (
-                            <p style={{ color: "var(--text-light)" }}>
-                              Selecciona un nombre de evaluación para ver el
-                              comportamiento del grupo.
-                            </p>
-                          )}
-                          {cohortLoading && (
-                            <p style={{ color: "var(--text-light)" }}>
-                              Procesando analítica...
-                            </p>
-                          )}
-                          {cohortData && !cohortLoading && (
-                            <>
-                              <div
-                                style={{
-                                  display: "flex",
-                                  gap: 20,
-                                  flexWrap: "wrap",
-                                  marginBottom: 16,
-                                }}
-                              >
-                                <div className="metric-box">
-                                  <div className="metric-label">Promedio</div>
-                                  <div className="metric-value">
-                                    {cohortData.stats.average?.toFixed(2) ??
-                                      "-"}
-                                  </div>
-                                </div>
-                                <div className="metric-box">
-                                  <div className="metric-label">Mínima</div>
-                                  <div className="metric-value">
-                                    {cohortData.stats.min?.toFixed(2) ?? "-"}
-                                  </div>
-                                </div>
-                                <div className="metric-box">
-                                  <div className="metric-label">Máxima</div>
-                                  <div className="metric-value">
-                                    {cohortData.stats.max?.toFixed(2) ?? "-"}
-                                  </div>
-                                </div>
-                                {/* Show both total submissions and unique students for clarity */}
-                                <div className="metric-box">
-                                  <div className="metric-label">Entregas</div>
-                                  <div className="metric-value">
-                                    {cohortData.stats.count}
-                                  </div>
-                                </div>
-                                <div
-                                  className="metric-box"
-                                  title="Número de alumnos únicos en estas entregas (grupo o publicadas a estudiantes)"
-                                >
-                                  <div className="metric-label">Alumnos</div>
-                                  <div className="metric-value">
-                                    {Array.isArray(cohortData.submissions)
-                                      ? (function () {
-                                          const set = new Set<string>();
-                                          cohortData.submissions.forEach(
-                                            (s) => {
-                                              if (
-                                                Array.isArray(s.students) &&
-                                                s.students.length > 0
-                                              ) {
-                                                s.students.forEach(
-                                                  (st) =>
-                                                    st.id &&
-                                                    set.add(String(st.id))
-                                                );
-                                              } else if (s.uploaderName) {
-                                                set.add(s.uploaderName);
-                                              } else {
-                                                set.add(`#${s.index}`);
-                                              }
-                                            }
-                                          );
-                                          return set.size;
-                                        })()
-                                      : 0}
-                                  </div>
-                                </div>
-                              </div>
-                              {/* Cohort summary and student scores */}
-                              <div style={{ marginBottom: 20 }}>
-                                <CohortSummaryPanel cohort={cohortData} />
-                                <h5 style={{ margin: "12px 0" }}>
-                                  Notas por estudiante
-                                </h5>
-                                <StudentScoresChart
-                                  submissions={cohortData.submissions}
-                                />
-                              </div>
-
-                              {/* Existing views retained */}
-                              <div style={{ marginBottom: 20 }}>
-                                <h5 style={{ margin: "12px 0" }}>
-                                  Distribución de notas
-                                </h5>
-                                <ScoreDistributionChart
-                                  buckets={
-                                    cohortData.stats
-                                      .distribution as unknown as DistributionBucket[]
-                                  }
-                                />
-                              </div>
-                              <div style={{ marginTop: 20 }}>
-                                <h5 style={{ margin: "12px 0 8px 0" }}>
-                                  Rendimiento por Criterio de Rúbrica
-                                </h5>
-                                <div
-                                  style={{
-                                    fontSize: 13,
-                                    color: "var(--text-light)",
-                                    marginBottom: 12,
-                                    lineHeight: 1.5,
-                                  }}
-                                >
-                                  Compara cómo todos los estudiantes rindieron
-                                  en cada criterio de la evaluación "
-                                  {cohortData.evaluationName}"
-                                  {cohortData.sectionCode
-                                    ? `, sección ${cohortData.sectionCode}`
-                                    : ""}
-                                  . Identifica criterios con bajo rendimiento
-                                  promedio o alto riesgo para intervenir.
-                                </div>
-                                <CriteriaAveragesTable
-                                  criteria={
-                                    cohortData.criteria as unknown as CriterionStat[]
-                                  }
-                                />
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Tab content: My Reports */}
-              {activeTab === "myReports" && (
-                <div className="tab-content">
-                  <div className="analytics-section">
-                    <h3 style={{ marginBottom: 20 }}>Mis Reportes de IA</h3>
-
-                    {/* Stats Summary */}
-                    {reportStats && (
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns:
-                            "repeat(auto-fit, minmax(180px, 1fr))",
-                          gap: 16,
-                          marginBottom: 24,
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: "20px",
-                            background:
-                              "linear-gradient(135deg, var(--accent)15, var(--accent)05)",
-                            borderRadius: 12,
-                            border: "1px solid var(--accent)30",
-                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: 13,
-                              color: "var(--text-light)",
-                              marginBottom: 8,
-                              fontWeight: 500,
-                            }}
-                          >
-                            Total de Reportes
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 32,
-                              fontWeight: 700,
-                              color: "var(--accent)",
-                            }}
-                          >
-                            {reportStats.totalReports || 0}
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            padding: "20px",
-                            background:
-                              "linear-gradient(135deg, #fb923c15, #fb923c05)",
-                            borderRadius: 12,
-                            border: "1px solid #fb923c30",
-                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: 13,
-                              color: "var(--text-light)",
-                              marginBottom: 8,
-                              fontWeight: 500,
-                            }}
-                          >
-                            Pendientes
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 32,
-                              fontWeight: 700,
-                              color: "#fb923c",
-                            }}
-                          >
-                            {reportStats.pendingReports || 0}
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            padding: "20px",
-                            background:
-                              "linear-gradient(135deg, #3b82f615, #3b82f605)",
-                            borderRadius: 12,
-                            border: "1px solid #3b82f630",
-                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: 13,
-                              color: "var(--text-light)",
-                              marginBottom: 8,
-                              fontWeight: 500,
-                            }}
-                          >
-                            En Revisión
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 32,
-                              fontWeight: 700,
-                              color: "#3b82f6",
-                            }}
-                          >
-                            {reportStats.underReview || 0}
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            padding: "20px",
-                            background:
-                              "linear-gradient(135deg, #10b98115, #10b98105)",
-                            borderRadius: 12,
-                            border: "1px solid #10b98130",
-                            boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontSize: 13,
-                              color: "var(--text-light)",
-                              marginBottom: 8,
-                              fontWeight: 500,
-                            }}
-                          >
-                            Resueltos
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 32,
-                              fontWeight: 700,
-                              color: "#10b981",
-                            }}
-                          >
-                            {reportStats.resolvedReports || 0}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Filter */}
-                    <div style={{ marginBottom: 20 }}>
-                      <label style={{ marginRight: 10, fontWeight: 600 }}>
-                        Filtrar por estado:
-                      </label>
-                      <select
-                        value={reportsFilter}
-                        onChange={(e) => setReportsFilter(e.target.value)}
-                        style={{ padding: "8px 12px", borderRadius: 6 }}
-                      >
-                        <option value="all">Todos</option>
-                        <option value="pending">Pendientes</option>
-                        <option value="under_review">En Revisión</option>
-                        <option value="resolved">Resueltos</option>
-                        <option value="dismissed">Desestimados</option>
-                      </select>
-                    </div>
-
-                    {/* Loading state */}
-                    {reportsLoading && (
-                      <p
-                        style={{
-                          color: "var(--text-light)",
-                          padding: "40px 0",
-                          textAlign: "center",
-                        }}
-                      >
-                        Cargando reportes...
-                      </p>
-                    )}
-
-                    {/* Empty state */}
-                    {!reportsLoading && myReports.length === 0 && (
-                      <div
-                        style={{
-                          padding: "60px 20px",
-                          textAlign: "center",
-                          color: "var(--text-light)",
-                          background: "var(--surface)",
-                          borderRadius: 8,
-                          border: "1px solid var(--border)",
-                        }}
-                      >
-                        <p style={{ fontSize: 16, marginBottom: 8 }}>
-                          No hay reportes aún
-                        </p>
-                        <p style={{ fontSize: 14 }}>
-                          Cuando encuentres un error en el análisis de la IA,
-                          usa el botón "Reportar error de IA" en el modal de
-                          análisis.
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Reports List */}
-                    {!reportsLoading && myReports.length > 0 && (
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 16,
-                        }}
-                      >
-                        {myReports.map((report: any) => {
-                          const statusColors: any = {
-                            pending: "var(--warning)",
-                            under_review: "var(--info)",
-                            resolved: "var(--success)",
-                            dismissed: "var(--text-light)",
-                          };
-
-                          const statusLabels: any = {
-                            pending: "Pendiente",
-                            under_review: "En Revisión",
-                            resolved: "Resuelto",
-                            dismissed: "Desestimado",
-                          };
-
-                          const priorityColors: any = {
-                            low: "#4ade80",
-                            medium: "#fb923c",
-                            high: "#f87171",
-                            critical: "#dc2626",
-                          };
-
-                          const priorityLabels: any = {
-                            low: "Baja",
-                            medium: "Media",
-                            high: "Alta",
-                            critical: "Crítica",
-                          };
-
-                          const issueTypeLabels: any = {
-                            incorrect_score: "Nota incorrecta",
-                            incorrect_criteria_assessment:
-                              "Evaluación de criterio incorrecta",
-                            missing_context: "Falta contexto",
-                            wrong_interpretation: "Interpretación errónea",
-                            hallucination: "Alucinación",
-                            other: "Otro",
-                          };
-
-                          return (
-                            <div
-                              key={report._id}
-                              style={{
-                                padding: 20,
-                                background: "var(--card-bg)",
-                                borderRadius: 8,
-                                border: "1px solid var(--border)",
-                              }}
-                            >
-                              {/* Header */}
-                              <div
-                                style={{
-                                  display: "flex",
-                                  justifyContent: "space-between",
-                                  alignItems: "flex-start",
-                                  marginBottom: 12,
-                                }}
-                              >
-                                <div style={{ flex: 1 }}>
-                                  <h4
-                                    style={{
-                                      margin: "0 0 4px 0",
-                                      fontSize: 16,
-                                    }}
-                                  >
-                                    {report.evaluationName ||
-                                      "Evaluación sin nombre"}
-                                  </h4>
-                                  <div
-                                    style={{
-                                      fontSize: 13,
-                                      color: "var(--text-light)",
-                                    }}
-                                  >
-                                    {report.courseId?.title ||
-                                      report.courseId?.name ||
-                                      "Curso"}
-                                    {report.courseId?.code &&
-                                      ` (${report.courseId.code})`}
-                                    {report.unit && ` • ${report.unit}`}
-                                    {report.sectionCode &&
-                                      ` • Sección ${report.sectionCode}`}
-                                  </div>
-                                </div>
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    gap: 8,
-                                    alignItems: "center",
-                                  }}
-                                >
-                                  <span
-                                    style={{
-                                      padding: "4px 10px",
-                                      borderRadius: 12,
-                                      fontSize: 12,
-                                      fontWeight: 600,
-                                      background: `${
-                                        statusColors[report.status]
-                                      }15`,
-                                      color: statusColors[report.status],
-                                      border: `1px solid ${
-                                        statusColors[report.status]
-                                      }40`,
-                                    }}
-                                  >
-                                    {statusLabels[report.status] ||
-                                      report.status}
-                                  </span>
-                                  <span
-                                    style={{
-                                      padding: "4px 10px",
-                                      borderRadius: 12,
-                                      fontSize: 12,
-                                      fontWeight: 600,
-                                      background: `${
-                                        priorityColors[report.priority]
-                                      }15`,
-                                      color: priorityColors[report.priority],
-                                      border: `1px solid ${
-                                        priorityColors[report.priority]
-                                      }40`,
-                                    }}
-                                  >
-                                    {priorityLabels[report.priority] ||
-                                      report.priority}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Issue Type */}
-                              <div style={{ marginBottom: 12 }}>
-                                <strong
-                                  style={{
-                                    fontSize: 13,
-                                    color: "var(--text-dark)",
-                                  }}
-                                >
-                                  Tipo de problema:{" "}
-                                </strong>
-                                <span
-                                  style={{
-                                    fontSize: 13,
-                                    color: "var(--text-light)",
-                                  }}
-                                >
-                                  {issueTypeLabels[report.issueType] ||
-                                    report.issueType}
-                                </span>
-                              </div>
-
-                              {/* Description */}
-                              <div style={{ marginBottom: 12 }}>
-                                <strong
-                                  style={{
-                                    fontSize: 13,
-                                    color: "var(--text-dark)",
-                                    display: "block",
-                                    marginBottom: 4,
-                                  }}
-                                >
-                                  Descripción:
-                                </strong>
-                                <p
-                                  style={{
-                                    fontSize: 14,
-                                    color: "var(--text-dark)",
-                                    margin: 0,
-                                    lineHeight: 1.5,
-                                  }}
-                                >
-                                  {report.issueDescription}
-                                </p>
-                              </div>
-
-                              {/* Affected Criteria */}
-                              {report.affectedCriteria &&
-                                report.affectedCriteria.length > 0 && (
-                                  <div style={{ marginBottom: 12 }}>
-                                    <strong
-                                      style={{
-                                        fontSize: 13,
-                                        color: "var(--text-dark)",
-                                      }}
-                                    >
-                                      Criterios afectados:{" "}
-                                    </strong>
-                                    <span
-                                      style={{
-                                        fontSize: 13,
-                                        color: "var(--text-light)",
-                                      }}
-                                    >
-                                      {report.affectedCriteria.join(", ")}
-                                    </span>
-                                  </div>
-                                )}
-
-                              {/* Admin Notes (if resolved) */}
-                              {report.status === "resolved" &&
-                                report.adminNotes && (
-                                  <div
-                                    style={{
-                                      marginTop: 12,
-                                      padding: 12,
-                                      background: "var(--success)10",
-                                      borderRadius: 6,
-                                      border: "1px solid var(--success)30",
-                                    }}
-                                  >
-                                    <strong
-                                      style={{
-                                        fontSize: 13,
-                                        color: "var(--success)",
-                                        display: "block",
-                                        marginBottom: 4,
-                                      }}
-                                    >
-                                      Respuesta del administrador:
-                                    </strong>
-                                    <p
-                                      style={{
-                                        fontSize: 13,
-                                        color: "var(--text-dark)",
-                                        margin: 0,
-                                      }}
-                                    >
-                                      {report.adminNotes}
-                                    </p>
-                                    {report.resolution && (
-                                      <p
-                                        style={{
-                                          fontSize: 13,
-                                          color: "var(--text-light)",
-                                          margin: "8px 0 0 0",
-                                        }}
-                                      >
-                                        <strong>Resolución:</strong>{" "}
-                                        {report.resolution}
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
-
-                              {/* Footer */}
-                              <div
-                                style={{
-                                  marginTop: 12,
-                                  paddingTop: 12,
-                                  borderTop: "1px solid var(--border)",
-                                  fontSize: 12,
-                                  color: "var(--text-light)",
-                                  display: "flex",
-                                  justifyContent: "space-between",
-                                }}
-                              >
-                                <span>
-                                  Creado:{" "}
-                                  {new Date(
-                                    report.createdAt
-                                  ).toLocaleDateString("es-ES", {
-                                    year: "numeric",
-                                    month: "short",
-                                    day: "numeric",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                </span>
-                                {report.reviewedAt && (
-                                  <span>
-                                    Revisado:{" "}
-                                    {new Date(
-                                      report.reviewedAt
-                                    ).toLocaleDateString("es-ES", {
-                                      year: "numeric",
-                                      month: "short",
-                                      day: "numeric",
-                                    })}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-              <div style={{ flex: 1 }}>
-                <div className="welcome-card">
-                  <div className="welcome-inner">
-                    <div
-                      className="welcome-logo"
-                      style={{ backgroundImage: `url(${coeviaWhite})` }}
-                    />
-                    <h2>Bienvenido a COEVIA</h2>
-                    <p style={{ maxWidth: 760 }}>
-                      En este apartado puedes subir evaluaciones y sus rúbricas
-                      para que sean procesadas por la plataforma. Antes de
-                      subir, asegurate de tener tus archivos en formato PDF o
-                      DOCX. Para poder subir documentos, primero debes
-                      seleccionar una materia que tengas registrada en el
-                      sistema desde la barra lateral izquierda. Luego, completa
-                      la unidad y sube los archivos correspondientes.
-                    </p>
-                    <ul style={{ marginTop: 12 }}>
-                      <li>Formato permitido: PDF o DOCX</li>
-                      <li>Tamaño máximo por archivo: 10MB</li>
-                      <li>
-                        Sube primero la evaluación y opcionalmente la rúbrica
-                      </li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
+          {/* Error */}
+          {analyticsError && (
+            <div className="error-box" style={{ marginBottom: 16 }}>
+              {analyticsError}
             </div>
           )}
-        </main>
-      </div>
 
-      {/* Modal removed - course details now render inline in main area */}
-      {/* Floating modal for AI analysis */}
-      {modalOpen && (
+          {/* Progress Overview */}
+          <CourseProgressPanel
+            data={progressData}
+            loading={progressLoading}
+            onRefresh={() => selectedCourse && fetchCourseProgress()}
+          />
+
+          {/* Individual Student Analysis */}
+          <div className="panel" style={{ marginBottom: 28 }}>
+            <div className="panel-header" style={{ marginBottom: 12 }}>
+              <h4 style={{ margin: 0 }}>Análisis Individual de Estudiante</h4>
+              <p
+                style={{
+                  margin: "4px 0 0 0",
+                  fontSize: 13,
+                  color: "var(--text-light)",
+                }}
+              >
+                Revisa el desempeño detallado de un estudiante en una evaluación específica
+              </p>
+            </div>
+
+            <div style={{ display: "flex", gap: 12, marginBottom: 16 }}>
+              <select
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: 6,
+                  minWidth: 280,
+                  flex: 1,
+                }}
+                value={
+                  selectedEvalIndex !== null
+                    ? String(selectedEvalIndex)
+                    : ""
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSelectedEvalIndex(v === "" ? null : Number(v));
+                }}
+              >
+                <option value="">Selecciona una entrega de estudiante…</option>
+                {materials.map((m, idx) => (
+                  <option key={idx} value={idx}>
+                    {m.displayEvaluationName || m.evaluationName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!materials.length && (
+              <p
+                style={{
+                  color: "var(--text-light)",
+                  padding: "20px 0",
+                }}
+              >
+                No hay evaluaciones disponibles. Sube y publica evaluaciones para ver análisis individuales.
+              </p>
+            )}
+
+            {selectedEvalIndex !== null &&
+              materials[selectedEvalIndex] && (
+                <div
+                  style={{
+                    padding: 20,
+                    background: "var(--surface)",
+                    borderRadius: 8,
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  {(() => {
+                    const mat = materials[selectedEvalIndex];
+                    const parsed = mat?.aiResult?.parsed;
+                    const override = mat?.teacherOverride;
+                    const finalScore =
+                      override?.finalScore ??
+                      parsed?.finalScore ??
+                      0;
+                    const items =
+                      override?.items ?? parsed?.items ?? [];
+
+                    // Get student names
+                    const studentNames =
+                      Array.isArray(mat?.publishedToStudents) &&
+                      mat.publishedToStudents.length > 0
+                        ? mat.publishedToStudents
+                            .map(
+                              (s: any) => s.fullName || s.nombre || ""
+                            )
+                            .filter(Boolean)
+                            .join(", ")
+                        : mat?.uploadedBy?.nombre || "Estudiante";
+
+                    // Validations
+                    if (!parsed && !override) {
+                      return (
+                        <div
+                          style={{
+                            padding: 20,
+                            textAlign: "center",
+                            color: "var(--text-light)",
+                          }}
+                        >
+                          Esta evaluación no ha sido procesada todavía.
+                          Por favor, procesa la evaluación primero desde la pestaña de Historia.
+                        </div>
+                      );
+                    }
+
+                    if (!Array.isArray(items) || items.length === 0) {
+                      return (
+                        <div
+                          style={{
+                            padding: 20,
+                            textAlign: "center",
+                            color: "var(--text-light)",
+                          }}
+                        >
+                          No hay criterios de rúbrica disponibles para esta evaluación.
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <IndividualStudentAnalysis
+                        data={{
+                          studentName: studentNames,
+                          evaluationName:
+                            mat?.evaluationName || "Evaluación",
+                          finalScore: finalScore,
+                          rubricItems: items.map((item: any) => ({
+                            criterion: item.criterion || "Sin criterio",
+                            evaluationAssessment:
+                              typeof item.evaluationAssessment === "number"
+                                ? item.evaluationAssessment
+                                : typeof item.teacherScore === "number"
+                                ? item.teacherScore
+                                : 0,
+                            weight: item.weight || undefined,
+                            feedback: item.comment || undefined,
+                          })),
+                          summary: parsed?.summary || override?.summary,
+                          strengths:
+                            parsed?.strengths || override?.strengths,
+                          weaknesses:
+                            parsed?.weaknesses || override?.weaknesses,
+                          suggestions:
+                            parsed?.suggestions || override?.suggestions,
+                          publishedAt: mat?.publishedAt,
+                        }}
+                      />
+                    );
+                  })()}
+                </div>
+              )}
+          </div>
+        </>
+      )}
+    </div>
+  </div>
+)}
+{/* Cohort Comparison Analysis */}
+<div className="panel" style={{ marginBottom: 28 }}>
+  <div
+    className="panel-header"
+    style={{ marginBottom: 12 }}
+  >
+    <h4 style={{ margin: 0 }}>
+      Análisis de Cohorte por Evaluación
+    </h4>
+    <p
+      style={{
+        margin: "4px 0 12px 0",
+        fontSize: 13,
+        color: "var(--text-light)",
+      }}
+    >
+      Compara el rendimiento de todos los estudiantes
+      que realizaron la misma evaluación
+    </p>
+    <div
+      style={{
+        display: "flex",
+        gap: 12,
+        alignItems: "center",
+      }}
+    >
+      <select
+        style={{
+          padding: "6px 8px",
+          borderRadius: 6,
+          minWidth: 240,
+        }}
+        value={analyticsEvalName}
+        onChange={(e) =>
+          setAnalyticsEvalName(e.target.value)
+        }
+      >
+        <option value="">Selecciona nombre…</option>
+        {availableEvalNames.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+      {selectedCourse?.sections?.length > 0 && (
+        <select
+          style={{
+            padding: "6px 8px",
+            borderRadius: 6,
+            minWidth: 160,
+          }}
+          value={analyticsSection}
+          onChange={(e) =>
+            setAnalyticsSection(e.target.value)
+          }
+        >
+          <option value="">Todas las secciones</option>
+          {selectedCourse.sections.map((s: any) => (
+            <option key={s.code} value={s.code}>
+              {s.code}
+            </option>
+          ))}
+        </select>
+      )}
+      <button
+        className="small-btn"
+        disabled={cohortLoading || !analyticsEvalName}
+        onClick={async () => {
+          if (!selectedCourse || !analyticsEvalName)
+            return;
+          try {
+            setCohortLoading(true);
+            setAnalyticsError(null);
+            const token =
+              localStorage.getItem("token") || "";
+            const data = await getCohortAnalytics(
+              selectedCourse._id,
+              {
+                name: analyticsEvalName,
+                section: analyticsSection || undefined,
+              },
+              token
+            );
+            setCohortData(data);
+          } catch (err: any) {
+            setAnalyticsError(
+              err?.message ||
+                "Error al cargar análisis por evaluación"
+            );
+          } finally {
+            setCohortLoading(false);
+          }
+        }}
+      >
+        {cohortLoading ? "Cargando..." : "Analizar"}
+      </button>
+    </div>
+  </div>
+  {!analyticsEvalName && (
+    <p style={{ color: "var(--text-light)" }}>
+      Selecciona un nombre de evaluación para ver el
+      comportamiento del grupo.
+    </p>
+  )}
+  {cohortLoading && (
+    <p style={{ color: "var(--text-light)" }}>
+      Procesando analítica...
+    </p>
+  )}
+  {cohortData && !cohortLoading && (
+    <>
+      <div
+        style={{
+          display: "flex",
+          gap: 20,
+          flexWrap: "wrap",
+          marginBottom: 16,
+        }}
+      >
+        <div className="metric-box">
+          <div className="metric-label">Promedio</div>
+          <div className="metric-value">
+            {cohortData.stats.average?.toFixed(2) ??
+              "-"}
+          </div>
+        </div>
+        <div className="metric-box">
+          <div className="metric-label">Mínima</div>
+          <div className="metric-value">
+            {cohortData.stats.min?.toFixed(2) ?? "-"}
+          </div>
+        </div>
+        <div className="metric-box">
+          <div className="metric-label">Máxima</div>
+          <div className="metric-value">
+            {cohortData.stats.max?.toFixed(2) ?? "-"}
+          </div>
+        </div>
+{/* Show both total submissions and unique students for clarity */}
+<div className="metric-box">
+  <div className="metric-label">Entregas</div>
+  <div className="metric-value">
+    {cohortData.stats.count}
+  </div>
+</div>
+<div
+  className="metric-box"
+  title="Número de alumnos únicos en estas entregas (grupo o publicadas a estudiantes)"
+>
+  <div className="metric-label">Alumnos</div>
+  <div className="metric-value">
+    {Array.isArray(cohortData.submissions)
+      ? (function () {
+          const set = new Set<string>();
+          cohortData.submissions.forEach(
+            (s) => {
+              if (
+                Array.isArray(s.students) &&
+                s.students.length > 0
+              ) {
+                s.students.forEach(
+                  (st) =>
+                    st.id &&
+                    set.add(String(st.id))
+                );
+              } else if (s.uploaderName) {
+                set.add(s.uploaderName);
+              } else {
+                set.add(`#${s.index}`);
+              }
+            }
+          );
+          return set.size;
+        })()
+      : 0}
+  </div>
+</div>
+</div>
+
+{/* Cohort summary and student scores */}
+<div style={{ marginBottom: 20 }}>
+  <CohortSummaryPanel cohort={cohortData} />
+  <h5 style={{ margin: "12px 0" }}>
+    Notas por estudiante
+  </h5>
+  <StudentScoresChart
+    submissions={cohortData.submissions}
+  />
+</div>
+
+{/* Existing views retained */}
+<div style={{ marginBottom: 20 }}>
+  <h5 style={{ margin: "12px 0" }}>
+    Distribución de notas
+  </h5>
+  <ScoreDistributionChart
+    buckets={
+      cohortData.stats
+        .distribution as unknown as DistributionBucket[]
+    }
+  />
+</div>
+
+<div style={{ marginTop: 20 }}>
+  <h5 style={{ margin: "12px 0 8px 0" }}>
+    Rendimiento por Criterio de Rúbrica
+  </h5>
+  <div
+    style={{
+      fontSize: 13,
+      color: "var(--text-light)",
+      marginBottom: 12,
+      lineHeight: 1.5,
+    }}
+  >
+    Compara cómo todos los estudiantes rindieron
+    en cada criterio de la evaluación "
+    {cohortData.evaluationName}"
+    {cohortData.sectionCode
+      ? `, sección ${cohortData.sectionCode}`
+      : ""}
+    . Identifica criterios con bajo rendimiento
+    promedio o alto riesgo para intervenir.
+  </div>
+  <CriteriaAveragesTable
+    criteria={
+      cohortData.criteria as unknown as CriterionStat[]
+    }
+  />
+</div>
+</>
+)}
+</div>
+</>
+)}
+</div>
+</div>
+)}
+
+{/* Tab content: My Reports */}
+{activeTab === "myReports" && (
+  <div className="tab-content">
+    <div className="analytics-section">
+      <h3 style={{ marginBottom: 20 }}>Mis Reportes de IA</h3>
+
+      {/* Stats Summary */}
+      {reportStats && (
         <div
-          className="modal-overlay fade-in"
-          onClick={() => {
-            setModalOpen(false);
-            setModalOpenMode(null);
+          style={{
+            display: "grid",
+            gridTemplateColumns:
+              "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: 16,
+            marginBottom: 24,
           }}
         >
           <div
-            className="modal scale-in"
-            onClick={(e) => e.stopPropagation()}
             style={{
-              display: "flex",
-              flexDirection: "row",
-              gap: "20px",
-              maxWidth: "95vw",
-              maxHeight: "90vh",
-              width: "1400px",
-              padding: 0,
+              padding: "20px",
+              background:
+                "linear-gradient(135deg, var(--accent)15, var(--accent)05)",
+              borderRadius: 12,
+              border: "1px solid var(--accent)30",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
             }}
           >
-            {/* Main content area - Left panel */}
             <div
               style={{
-                flex: 1,
-                display: "flex",
-                flexDirection: "column",
-                minWidth: 0,
-                backgroundColor: "var(--card-bg)",
-                borderRadius: "12px",
-                padding: "24px",
-                overflow: "hidden",
+                fontSize: 13,
+                color: "var(--text-light)",
+                marginBottom: 8,
+                fontWeight: 500,
               }}
             >
-              <button
-                className="modal-close-btn"
-                onClick={async () => {
-                  // Reload course BEFORE closing to get fresh data
-                  await reloadCourse();
-                  setModalOpen(false);
-                  setModalOpenMode(null);
-                  setModalMaterial(null);
+              Total de Reportes
+            </div>
+            <div
+              style={{
+                fontSize: 32,
+                fontWeight: 700,
+                color: "var(--accent)",
+              }}
+            >
+              {reportStats.totalReports || 0}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "20px",
+              background:
+                "linear-gradient(135deg, #fb923c15, #fb923c05)",
+              borderRadius: 12,
+              border: "1px solid #fb923c30",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+            }}
+          >
+            <div
+              style={{
+                fontSize: 13,
+                color: "var(--text-light)",
+                marginBottom: 8,
+                fontWeight: 500,
+              }}
+            >
+              Pendientes
+            </div>
+            <div
+              style={{
+                fontSize: 32,
+                fontWeight: 700,
+                color: "#fb923c",
+              }}
+            >
+              {reportStats.pendingReports || 0}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "20px",
+              background:
+                "linear-gradient(135deg, #3b82f615, #3b82f605)",
+              borderRadius: 12,
+              border: "1px solid #3b82f630",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+            }}
+          >
+            <div
+              style={{
+                fontSize: 13,
+                color: "var(--text-light)",
+                marginBottom: 8,
+                fontWeight: 500,
+              }}
+            >
+              En Revisión
+            </div>
+            <div
+              style={{
+                fontSize: 32,
+                fontWeight: 700,
+                color: "#3b82f6",
+              }}
+            >
+              {reportStats.underReview || 0}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "20px",
+              background:
+                "linear-gradient(135deg, #10b98115, #10b98105)",
+              borderRadius: 12,
+              border: "1px solid #10b98130",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
+            }}
+          >
+            <div
+              style={{
+                fontSize: 13,
+                color: "var(--text-light)",
+                marginBottom: 8,
+                fontWeight: 500,
+              }}
+            >
+              Resueltos
+            </div>
+            <div
+              style={{
+                fontSize: 32,
+                fontWeight: 700,
+                color: "#10b981",
+              }}
+            >
+              {reportStats.resolvedReports || 0}
+            </div>
+          </div>
+        </div>
+      )}
+{/* Filter */}
+<div style={{ marginBottom: 20 }}>
+  <label style={{ marginRight: 10, fontWeight: 600 }}>
+    Filtrar por estado:
+  </label>
+  <select
+    value={reportsFilter}
+    onChange={(e) => setReportsFilter(e.target.value)}
+    style={{ padding: "8px 12px", borderRadius: 6 }}
+  >
+    <option value="all">Todos</option>
+    <option value="pending">Pendientes</option>
+    <option value="under_review">En Revisión</option>
+    <option value="resolved">Resueltos</option>
+    <option value="dismissed">Desestimados</option>
+  </select>
+</div>
+
+{/* Loading state */}
+{reportsLoading && (
+  <p
+    style={{
+      color: "var(--text-light)",
+      padding: "40px 0",
+      textAlign: "center",
+    }}
+  >
+    Cargando reportes...
+  </p>
+)}
+
+{/* Empty state */}
+{!reportsLoading && myReports.length === 0 && (
+  <div
+    style={{
+      padding: "60px 20px",
+      textAlign: "center",
+      color: "var(--text-light)",
+      background: "var(--surface)",
+      borderRadius: 8,
+      border: "1px solid var(--border)",
+    }}
+  >
+    <p style={{ fontSize: 16, marginBottom: 8 }}>
+      No hay reportes aún
+    </p>
+    <p style={{ fontSize: 14 }}>
+      Cuando encuentres un error en el análisis de la IA,
+      usa el botón "Reportar error de IA" en el modal de
+      análisis.
+    </p>
+  </div>
+)}
+
+{/* Reports List */}
+{!reportsLoading && myReports.length > 0 && (
+  <div
+    style={{
+      display: "flex",
+      flexDirection: "column",
+      gap: 16,
+    }}
+  >
+    {myReports.map((report: any) => {
+      const statusColors: any = {
+        pending: "var(--warning)",
+        under_review: "var(--info)",
+        resolved: "var(--success)",
+        dismissed: "var(--text-light)",
+      };
+
+      const statusLabels: any = {
+        pending: "Pendiente",
+        under_review: "En Revisión",
+        resolved: "Resuelto",
+        dismissed: "Desestimado",
+      };
+
+      const priorityColors: any = {
+        low: "#4ade80",
+        medium: "#fb923c",
+        high: "#f87171",
+        critical: "#dc2626",
+      };
+
+      const priorityLabels: any = {
+        low: "Baja",
+        medium: "Media",
+        high: "Alta",
+        critical: "Crítica",
+      };
+
+      const issueTypeLabels: any = {
+        incorrect_score: "Nota incorrecta",
+        incorrect_criteria_assessment:
+          "Evaluación de criterio incorrecta",
+        missing_context: "Falta contexto",
+        wrong_interpretation: "Interpretación errónea",
+        hallucination: "Alucinación",
+        other: "Otro",
+      };
+
+      return (
+        <div
+          key={report._id}
+          style={{
+            padding: 20,
+            background: "var(--card-bg)",
+            borderRadius: 8,
+            border: "1px solid var(--border)",
+          }}
+        >
+          {/* Header */}
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ flex: 1 }}>
+              <h4
+                style={{
+                  margin: "0 0 4px 0",
+                  fontSize: 16,
                 }}
-                aria-label="Cerrar"
               >
-                ×
-              </button>
+                {report.evaluationName ||
+                  "Evaluación sin nombre"}
+              </h4>
+              <div
+                style={{
+                  fontSize: 13,
+                  color: "var(--text-light)",
+                }}
+              >
+                {report.courseId?.title ||
+                  report.courseId?.name ||
+                  "Curso"}
+                {report.courseId?.code &&
+                  ` (${report.courseId.code})`}
+                {report.unit && ` • ${report.unit}`}
+                {report.sectionCode &&
+                  ` • Sección ${report.sectionCode}`}
+              </div>
+            </div>
 
-              <h3>Análisis AI</h3>
+            <div
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+              }}
+            >
+              <span
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: 12,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  background: `${
+                    statusColors[report.status]
+                  }15`,
+                  color: statusColors[report.status],
+                  border: `1px solid ${
+                    statusColors[report.status]
+                  }40`,
+                }}
+              >
+                {statusLabels[report.status] ||
+                  report.status}
+              </span>
+              <span
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: 12,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  background: `${
+                    priorityColors[report.priority]
+                  }15`,
+                  color: priorityColors[report.priority],
+                  border: `1px solid ${
+                    priorityColors[report.priority]
+                  }40`,
+                }}
+              >
+                {priorityLabels[report.priority] ||
+                  report.priority}
+              </span>
+            </div>
+          </div>
 
-              <div style={{ marginTop: 20, flex: 1, overflow: "auto" }}>
-                {modalContent ? (
-                  <div>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "flex-end",
-                        gap: 8,
+          {/* Issue Type */}
+          <div style={{ marginBottom: 12 }}>
+            <strong
+              style={{
+                fontSize: 13,
+                color: "var(--text-dark)",
+              }}
+            >
+              Tipo de problema:{" "}
+            </strong>
+            <span
+              style={{
+                fontSize: 13,
+                color: "var(--text-light)",
+              }}
+            >
+              {issueTypeLabels[report.issueType] ||
+                report.issueType}
+            </span>
+          </div>
+
+          {/* Description */}
+          <div style={{ marginBottom: 12 }}>
+            <strong
+              style={{
+                fontSize: 13,
+                color: "var(--text-dark)",
+                display: "block",
+                marginBottom: 4,
+              }}
+            >
+              Descripción:
+            </strong>
+            <p
+              style={{
+                fontSize: 14,
+                color: "var(--text-dark)",
+                margin: 0,
+                lineHeight: 1.5,
+              }}
+            >
+              {report.issueDescription}
+            </p>
+          </div>
+
+          {/* Affected Criteria */}
+          {report.affectedCriteria &&
+            report.affectedCriteria.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <strong
+                  style={{
+                    fontSize: 13,
+                    color: "var(--text-dark)",
+                  }}
+                >
+                  Criterios afectados:{" "}
+                </strong>
+                <span
+                  style={{
+                    fontSize: 13,
+                    color: "var(--text-light)",
+                  }}
+                >
+                  {report.affectedCriteria.join(", ")}
+                </span>
+              </div>
+            )}
+        </div>
+      );
+    })}
+  </div>
+)}
+{/* Admin Notes (if resolved) */}
+{report.status === "resolved" &&
+  report.adminNotes && (
+    <div
+      style={{
+        marginTop: 12,
+        padding: 12,
+        background: "var(--success)10",
+        borderRadius: 6,
+        border: "1px solid var(--success)30",
+      }}
+    >
+      <strong
+        style={{
+          fontSize: 13,
+          color: "var(--success)",
+          display: "block",
+          marginBottom: 4,
+        }}
+      >
+        Respuesta del administrador:
+      </strong>
+      <p
+        style={{
+          fontSize: 13,
+          color: "var(--text-dark)",
+          margin: 0,
+        }}
+      >
+        {report.adminNotes}
+      </p>
+      {report.resolution && (
+        <p
+          style={{
+            fontSize: 13,
+            color: "var(--text-light)",
+            margin: "8px 0 0 0",
+          }}
+        >
+          <strong>Resolución:</strong>{" "}
+          {report.resolution}
+        </p>
+      )}
+    </div>
+  )}
+
+/* Footer */
+<div
+  style={{
+    marginTop: 12,
+    paddingTop: 12,
+    borderTop: "1px solid var(--border)",
+    fontSize: 12,
+    color: "var(--text-light)",
+    display: "flex",
+    justifyContent: "space-between",
+  }}
+>
+  <span>
+    Creado:{" "}
+    {new Date(
+      report.createdAt
+    ).toLocaleDateString("es-ES", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    })}
+  </span>
+  {report.reviewedAt && (
+    <span>
+      Revisado:{" "}
+      {new Date(
+        report.reviewedAt
+      ).toLocaleDateString("es-ES", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })}
+    </span>
+  )}
+</div>
+</div>
+);
+})}
+</div>
+)}
+</div>
+</div>
+)}
+
+</div>
+) : (
+  <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+    <div style={{ flex: 1 }}>
+      <div className="welcome-card">
+        <div className="welcome-inner">
+          <div
+            className="welcome-logo"
+            style={{ backgroundImage: `url(${coeviaWhite})` }}
+          />
+          <h2>Bienvenido a COEVIA</h2>
+          <p style={{ maxWidth: 760 }}>
+            En este apartado puedes subir evaluaciones y sus rúbricas
+            para que sean procesadas por la plataforma. Antes de subir,
+            asegurate de tener tus archivos en formato PDF o DOCX. Para poder subir documentos,
+            primero debes seleccionar una materia...
+          </p>
+          <ul style={{ marginTop: 12 }}>
+            <li>Formato permitido: PDF o DOCX</li>
+            <li>Tamaño máximo por archivo: 10MB</li>
+            <li>Sube primero la evaluación y opcionalmente la rúbrica</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
+</main>
+</div>
+
+{/* Modal AI Analysis */}
+{modalOpen && (
+  <div
+    className="modal-overlay fade-in"
+    onClick={() => {
+      setModalOpen(false);
+      setModalOpenMode(null);
+    }}
+  >
+    <div
+      className="modal scale-in"
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        display: "flex",
+        flexDirection: "row",
+        gap: "20px",
+        maxWidth: "95vw",
+        maxHeight: "90vh",
+        width: "1400px",
+        padding: 0,
+      }}
+    >
+      {/* Main content area */}
+      <div
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          minWidth: 0,
+          backgroundColor: "var(--card-bg)",
+          borderRadius: "12px",
+          padding: "24px",
+          overflow: "hidden",
+        }}
+      >
+        <button
+          className="modal-close-btn"
+          onClick={async () => {
+            await reloadCourse();
+            setModalOpen(false);
+            setModalOpenMode(null);
+            setModalMaterial(null);
+          }}
+          aria-label="Cerrar"
+        >
+          ×
+        </button>
+
+        <h3>Análisis AI</h3>
+
+        <div style={{ marginTop: 20, flex: 1, overflow: "auto" }}>
+          {modalContent ? (
+            <div>
+              {/* Botones modal */}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: 8,
+                }}
+              >
+                <button
+                  className="btn-link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowRubricDetails((s) => !s);
+                  }}
+                >
+                  {showRubricDetails
+                    ? "Ocultar desglose"
+                    : "Mostrar desglose"}
+                </button>
+
+                {!(
+                  modalMaterial &&
+                  modalMaterial.aiResult &&
+                  modalMaterial.aiResult.parsed &&
+                  typeof modalMaterial.aiResult.parsed.finalScore ===
+                    "number"
+                ) && (
+                  <button
+                    className="btn-link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      runContextExtractForModal();
+                    }}
+                  >
+                    {contextLoading
+                      ? "Extrayendo..."
+                      : "Extraer contexto"}
+                  </button>
+                )}
+
+                <button
+                  className="btn-link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    try {
+                      let candidate: any = null;
+                      if (
+                        modalContent?.context?.parsed
+                      ) {
+                        candidate = modalContent.context.parsed;
+                      } else if (
+                        modalContent?.contextApproved?.context
+                      ) {
+                        candidate = modalContent.contextApproved.context;
+                      } else if (
+                        modalMaterial?.aiResult?.contextApproved?.context
+                      ) {
+                        candidate =
+                          modalMaterial.aiResult.contextApproved.context;
+                      }
+                      setEditedContextJson(
+                        candidate
+                          ? JSON.stringify(candidate, null, 2)
+                          : ""
+                      );
+                    } catch (err) {
+                      setEditedContextJson("");
+                    }
+                  }}
+                >
+                  Editar contexto
+                </button>
+
+                <button
+                  className="btn-link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openOverrideEditor();
+                  }}
+                >
+                  Editar nota/feedback
+                </button>
+
+                <button
+                  className="btn-link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setReportAIModalOpen(true);
+                  }}
+                  style={{
+                    color: "var(--error-color, #ef4444)",
+                  }}
+                >
+                  Reportar error de IA
+                </button>
+
+                {!modalMaterial?.aiResult?.rubricApproved && (
+                  <>
+                    <button
+                      className="btn-link"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runRubricParseForModal();
                       }}
                     >
-                      <button
-                        className="btn-link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setShowRubricDetails((s) => !s);
-                        }}
-                      >
-                        {showRubricDetails
-                          ? "Ocultar desglose"
-                          : "Mostrar desglose"}
-                      </button>
-                      {/* Debug toggle removed */}
-                      {/* Botón Mostrar/Ocultar contexto removido (solo resultados) */}
-                      {/* Context management buttons */}
-                      {!(
-                        modalMaterial &&
-                        modalMaterial.aiResult &&
-                        modalMaterial.aiResult.parsed &&
-                        typeof modalMaterial.aiResult.parsed.finalScore ===
-                          "number"
-                      ) && (
-                        <button
-                          className="btn-link"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            runContextExtractForModal();
-                          }}
-                        >
-                          {contextLoading
-                            ? "Extrayendo..."
-                            : "Extraer contexto"}
-                        </button>
-                      )}
-                      <button
-                        className="btn-link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          // Try to load edited JSON from whichever context is available:
-                          // 1) modalContent.context.parsed (recent extraction)
-                          // 2) modalContent.contextApproved.context (approved by teacher)
-                          // 3) modalMaterial.aiResult.contextApproved.context (fallback)
-                          try {
-                            let candidate: any = null;
-                            if (
-                              modalContent &&
-                              modalContent.context &&
-                              modalContent.context.parsed
-                            ) {
-                              candidate = modalContent.context.parsed;
-                            } else if (
-                              modalContent &&
-                              modalContent.contextApproved &&
-                              modalContent.contextApproved.context
-                            ) {
-                              candidate = modalContent.contextApproved.context;
-                            } else if (
-                              modalMaterial &&
-                              modalMaterial.aiResult &&
-                              modalMaterial.aiResult.contextApproved &&
-                              modalMaterial.aiResult.contextApproved.context
-                            ) {
-                              candidate =
-                                modalMaterial.aiResult.contextApproved.context;
-                            }
-                            if (candidate) {
-                              setEditedContextJson(
-                                JSON.stringify(candidate, null, 2)
-                              );
-                            } else {
-                              // nothing available to edit
-                              setEditedContextJson("");
-                            }
-                          } catch (err) {
-                            setEditedContextJson("");
-                          }
-                        }}
-                      >
-                        Editar contexto
-                      </button>
-                      <button
-                        className="btn-link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openOverrideEditor();
-                        }}
-                      >
-                        Editar nota/feedback
-                      </button>
-                      <button
-                        className="btn-link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setReportAIModalOpen(true);
-                        }}
-                        style={{
-                          color: "var(--error-color, #ef4444)",
-                        }}
-                      >
-                        Reportar error de IA
-                      </button>
-                      {/* Rubric management within analysis modal */}
-                      {!modalMaterial?.aiResult?.rubricApproved && (
-                        <>
-                          <button
-                            className="btn-link"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              runRubricParseForModal();
-                            }}
-                          >
-                            {rubricParsing ? "Parseando..." : "Parsear rúbrica"}
-                          </button>
-                          <button
-                            className="btn-link"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              approveRubricForModal();
-                            }}
-                            disabled={approvingRubric}
-                          >
-                            {approvingRubric
-                              ? "Aprobando..."
-                              : "Aprobar rúbrica"}
-                          </button>
-                        </>
-                      )}
+                      {rubricParsing
+                        ? "Parseando..."
+                        : "Parsear rúbrica"}
+                    </button>
+
+                    <button
+                      className="btn-link"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        approveRubricForModal();
+                      }}
+                      disabled={approvingRubric}
+                    >
+                      {approvingRubric
+                        ? "Aprobando..."
+                        : "Aprobar rúbrica"}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Context preview */}
+              {(modalContent?.context ||
+                modalContent?.contextApproved) && (
+                <div
+                  className="modal-section"
+                  style={{ marginTop: 12 }}
+                >
+                  <strong>Contexto extraído</strong>
+                  <div style={{ marginTop: 8 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "var(--text-light)",
+                      }}
+                    >
+                      Confianza:{" "}
+                      <strong>
+                        {(
+                          modalContent.context?.parsed
+                            ?.confidence ??
+                          modalContent.context?.parsed
+                            ?.extractedContent?.confidence ??
+                          modalContent.context?.confidence ??
+                          "-"
+                        )}
+                      </strong>
                     </div>
 
-                    {/* Context preview / edit area */}
-                    {modalContent &&
-                      (modalContent.context ||
-                        modalContent.contextApproved) && (
-                        <div
-                          className="modal-section"
-                          style={{ marginTop: 12 }}
-                        >
-                          <strong>Contexto extraído</strong>
-                          <div style={{ marginTop: 8 }}>
-                            <div
-                              style={{
-                                fontSize: 13,
-                                color: "var(--text-light)",
-                              }}
-                            >
-                              Confianza:{" "}
-                              <strong>
-                                {(modalContent.context &&
-                                  modalContent.context.parsed &&
-                                  (modalContent.context.parsed.confidence ??
-                                    modalContent.context.parsed
-                                      ?.extractedContent?.confidence)) ??
-                                  (modalContent.context &&
-                                    modalContent.context.confidence) ??
-                                  "-"}
-                              </strong>
-                            </div>
 
-                            {/* If extractor returns extractedContent, render it */}
+     {/* If extractor returns extractedContent, render it */}
                             {modalContent.context &&
                               modalContent.context.parsed &&
                               modalContent.context.parsed.extractedContent && (
@@ -4306,8 +4471,7 @@ export default function TeacherPanel() {
                         </div>
                       </div>
                     )}
-
-                    {/* Two-column layout: main content + grade sidebar */}
+  {/* Two-column layout: main content + grade sidebar */}
                     <div className="modal-body">
                       {/* Main content column */}
                       <div className="modal-main">
@@ -4596,297 +4760,295 @@ export default function TeacherPanel() {
                               )}
                             </div>
                           )}
+{/* Debug panel removed as per request */}
 
-                        {/* Debug panel removed as per request */}
-
-                        {!modalContent.parsed && modalContent.body && (
-                          <div
-                            style={{
-                              whiteSpace: "pre-wrap",
-                              lineHeight: 1.6,
-                              fontSize: 14,
-                            }}
-                          >
-                            {String(modalContent.body)}
-                          </div>
-                        )}
-                      </div>
-                      {/* Grade sidebar column */}
-                      <div className="modal-sidebar">
-                        {gradeInfo && gradeInfo.grade != null ? (
-                          <div className="grade-card">
-                            <h4>Nota Final</h4>
-                            <div
-                              className="grade-value"
-                              style={{
-                                color: gradeInfo.passing
-                                  ? "var(--success-color, #10b981)"
-                                  : "var(--error-color, #ef4444)",
-                              }}
-                            >
-                              {gradeInfo.grade.toFixed(2)}
-                            </div>
-                            <div className="grade-scale">Escala 0.1 - 7.0</div>
-                            <div
-                              className="grade-status"
-                              style={{
-                                color: gradeInfo.passing
-                                  ? "var(--success-color, #10b981)"
-                                  : "var(--error-color, #ef4444)",
-                              }}
-                            >
-                              {gradeInfo.passing ? "✓ Aprobado" : "✗ Reprobado"}
-                            </div>
-                            <div
-                              className="grade-source"
-                              style={{
-                                marginTop: 12,
-                                fontSize: 12,
-                                color: "var(--text-light)",
-                              }}
-                            >
-                              Fuente: {gradeInfo.source}
-                            </div>
-                            {/* AI usage info (if available from parsed result) */}
-                            {modalContent.parsed?.aiUsage && (
-                              <div
-                                className="ai-usage"
-                                style={{ marginTop: 12 }}
-                              >
-                                <div
-                                  style={{
-                                    fontSize: 12,
-                                    color: "var(--text-light)",
-                                  }}
-                                >
-                                  Uso estimado de IA:{" "}
-                                  <strong>
-                                    {modalContent.parsed.aiUsage
-                                      .aiUsagePercent ??
-                                    modalContent.parsed.aiUsage
-                                      .aiUsagePercent === 0
-                                      ? String(
-                                          modalContent.parsed.aiUsage
-                                            .aiUsagePercent
-                                        ) + "%"
-                                      : "N/A"}
-                                  </strong>
-                                  {typeof modalContent.parsed.aiUsage
-                                    .declaredByStudent === "boolean" && (
-                                    <span
-                                      style={{ marginLeft: 8, fontSize: 12 }}
-                                    >
-                                      {modalContent.parsed.aiUsage
-                                        .declaredByStudent
-                                        ? "(declared)"
-                                        : ""}
-                                    </span>
-                                  )}
-                                </div>
-                                <div
-                                  className="ai-usage-bar-wrapper"
-                                  style={{ marginTop: 6 }}
-                                >
-                                  <div
-                                    className="ai-usage-bar"
-                                    style={{
-                                      width: `${Math.min(
-                                        Math.max(
-                                          modalContent.parsed.aiUsage
-                                            .aiUsagePercent || 0,
-                                          0
-                                        ),
-                                        100
-                                      )}%`,
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="grade-card">
-                            <h4>Nota Final</h4>
-                            <div
-                              style={{
-                                color: "var(--text-light)",
-                                fontSize: 14,
-                              }}
-                            >
-                              No se pudo calcular la nota
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Status controls and publish button */}
-                        <div className="grade-card" style={{ marginTop: 12 }}>
-                          <h4>Estado de la evaluación</h4>
-                          <select
-                            value={currentStatus}
-                            onChange={(e) => updateStatus(e.target.value)}
-                            style={{
-                              width: "100%",
-                              padding: "8px",
-                              marginTop: "8px",
-                              fontSize: "14px",
-                              borderRadius: "4px",
-                              border: "1px solid var(--border-color)",
-                              backgroundColor: "var(--card-bg)",
-                              color: "var(--text-color)",
-                            }}
-                          >
-                            <option value="pending_review">
-                              Pendiente de revisión
-                            </option>
-                            <option value="published">Publicado</option>
-                          </select>
-
-                          {modalMaterial?.publishedAt && (
-                            <div
-                              style={{
-                                marginTop: 8,
-                                fontSize: 12,
-                                color: "var(--text-light)",
-                              }}
-                            >
-                              Publicado el:{" "}
-                              {new Date(
-                                modalMaterial.publishedAt
-                              ).toLocaleString()}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Criteria list with bars */}
-                        {modalContent.parsed?.items &&
-                          modalContent.parsed.items.length > 0 && (
-                            <div className="criteria-list">
-                              <h4>Criterios</h4>
-                              {modalContent.parsed.items.map(
-                                (it: any, idx: number) => {
-                                  // Try evaluationAssessment first (new format), fall back to score (old format)
-                                  const score =
-                                    typeof it.evaluationAssessment === "number"
-                                      ? it.evaluationAssessment
-                                      : typeof it.score === "number"
-                                      ? it.score
-                                      : 0;
-                                  // evaluationAssessment is always 0-100 scale
-                                  const pct = Math.min(Math.max(score, 0), 100);
-                                  return (
-                                    <div key={idx} className="criteria-item">
-                                      <div className="criteria-name">
-                                        {it.criterion || `Criterio ${idx + 1}`}
-                                      </div>
-                                      <div className="criteria-bar-wrapper">
-                                        <div
-                                          className="criteria-bar"
-                                          style={{
-                                            width: `${pct}%`,
-                                          }}
-                                        />
-                                      </div>
-                                      <div className="criteria-score">
-                                        {score}
-                                      </div>
-                                    </div>
-                                  );
-                                }
-                              )}
-                            </div>
-                          )}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ color: "var(--text-light)", fontSize: 14 }}>
-                    No hay contenido para mostrar
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Right panel - Student selection */}
-            <div
-              style={{
-                width: "340px",
-                padding: "24px",
-                display: "flex",
-                flexDirection: "column",
-                backgroundColor: "var(--card-bg)",
-                borderRadius: "12px",
-                overflow: "hidden",
-              }}
-            >
-              <h4 style={{ margin: "0 0 12px 0", fontSize: 16 }}>
-                Seleccionar estudiantes
-              </h4>
-              <div
-                style={{
-                  fontSize: 12,
-                  color: "var(--text-light)",
-                  marginBottom: 12,
-                }}
+{!modalContent.parsed && modalContent.body && (
+  <div
+    style={{
+      whiteSpace: "pre-wrap",
+      lineHeight: 1.6,
+      fontSize: 14,
+    }}
+  >
+    {String(modalContent.body)}
+  </div>
+)}
+</div>
+{/* Grade sidebar column */}
+<div className="modal-sidebar">
+  {gradeInfo && gradeInfo.grade != null ? (
+    <div className="grade-card">
+      <h4>Nota Final</h4>
+      <div
+        className="grade-value"
+        style={{
+          color: gradeInfo.passing
+            ? "var(--success-color, #10b981)"
+            : "var(--error-color, #ef4444)",
+        }}
+      >
+        {gradeInfo.grade.toFixed(2)}
+      </div>
+      <div className="grade-scale">Escala 0.1 - 7.0</div>
+      <div
+        className="grade-status"
+        style={{
+          color: gradeInfo.passing
+            ? "var(--success-color, #10b981)"
+            : "var(--error-color, #ef4444)",
+        }}
+      >
+        {gradeInfo.passing ? "✓ Aprobado" : "✗ Reprobado"}
+      </div>
+      <div
+        className="grade-source"
+        style={{
+          marginTop: 12,
+          fontSize: 12,
+          color: "var(--text-light)",
+        }}
+      >
+        Fuente: {gradeInfo.source}
+      </div>
+      {/* AI usage info (if available from parsed result) */}
+      {modalContent.parsed?.aiUsage && (
+        <div
+          className="ai-usage"
+          style={{ marginTop: 12 }}
+        >
+          <div
+            style={{
+              fontSize: 12,
+              color: "var(--text-light)",
+            }}
+          >
+            Uso estimado de IA:{" "}
+            <strong>
+              {modalContent.parsed.aiUsage
+                .aiUsagePercent ??
+              modalContent.parsed.aiUsage
+                .aiUsagePercent === 0
+                ? String(
+                    modalContent.parsed.aiUsage
+                      .aiUsagePercent
+                  ) + "%"
+                : "N/A"}
+            </strong>
+            {typeof modalContent.parsed.aiUsage
+              .declaredByStudent === "boolean" && (
+              <span
+                style={{ marginLeft: 8, fontSize: 12 }}
               >
-                Selecciona a qué estudiantes enviar esta evaluación
+                {modalContent.parsed.aiUsage
+                  .declaredByStudent
+                  ? "(declared)"
+                  : ""}
+              </span>
+            )}
+          </div>
+          <div
+            className="ai-usage-bar-wrapper"
+            style={{ marginTop: 6 }}
+          >
+            <div
+              className="ai-usage-bar"
+              style={{
+                width: `${Math.min(
+                  Math.max(
+                    modalContent.parsed.aiUsage
+                      .aiUsagePercent || 0,
+                    0
+                  ),
+                  100
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  ) : (
+    <div className="grade-card">
+      <h4>Nota Final</h4>
+      <div
+        style={{
+          color: "var(--text-light)",
+          fontSize: 14,
+        }}
+      >
+        No se pudo calcular la nota
+      </div>
+    </div>
+  )}
+
+  {/* Status controls and publish button */}
+  <div className="grade-card" style={{ marginTop: 12 }}>
+    <h4>Estado de la evaluación</h4>
+    <select
+      value={currentStatus}
+      onChange={(e) => updateStatus(e.target.value)}
+      style={{
+        width: "100%",
+        padding: "8px",
+        marginTop: "8px",
+        fontSize: "14px",
+        borderRadius: "4px",
+        border: "1px solid var(--border-color)",
+        backgroundColor: "var(--card-bg)",
+        color: "var(--text-color)",
+      }}
+    >
+      <option value="pending_review">
+        Pendiente de revisión
+      </option>
+      <option value="published">Publicado</option>
+    </select>
+
+    {modalMaterial?.publishedAt && (
+      <div
+        style={{
+          marginTop: 8,
+          fontSize: 12,
+          color: "var(--text-light)",
+        }}
+      >
+        Publicado el:{" "}
+        {new Date(
+          modalMaterial.publishedAt
+        ).toLocaleString()}
+      </div>
+    )}
+  </div>
+
+  {/* Criteria list with bars */}
+  {modalContent.parsed?.items &&
+    modalContent.parsed.items.length > 0 && (
+      <div className="criteria-list">
+        <h4>Criterios</h4>
+        {modalContent.parsed.items.map(
+          (it: any, idx: number) => {
+            // Try evaluationAssessment first (new format), fall back to score (old format)
+            const score =
+              typeof it.evaluationAssessment === "number"
+                ? it.evaluationAssessment
+                : typeof it.score === "number"
+                ? it.score
+                : 0;
+            // evaluationAssessment is always 0-100 scale
+            const pct = Math.min(Math.max(score, 0), 100);
+            return (
+              <div key={idx} className="criteria-item">
+                <div className="criteria-name">
+                  {it.criterion || `Criterio ${idx + 1}`}
+                </div>
+                <div className="criteria-bar-wrapper">
+                  <div
+                    className="criteria-bar"
+                    style={{
+                      width: `${pct}%`,
+                    }}
+                  />
+                </div>
+                <div className="criteria-score">
+                  {score}
+                </div>
               </div>
+            );
+          }
+        )}
+      </div>
+    )}
+</div>
+</div>
+</div>
+) : (
+<div style={{ color: "var(--text-light)", fontSize: 14 }}>
+  No hay contenido para mostrar
+</div>
+)}
+</div>
+</div>
 
-              {(() => {
-                // Filter students by material section if available
-                const materialSection = modalMaterial?.sectionCode;
-                let availableStudents = selectedCourse?.students || [];
+{/* Right panel - Student selection */}
+<div
+  style={{
+    width: "340px",
+    padding: "24px",
+    display: "flex",
+    flexDirection: "column",
+    backgroundColor: "var(--card-bg)",
+    borderRadius: "12px",
+    overflow: "hidden",
+  }}
+>
+  <h4 style={{ margin: "0 0 12px 0", fontSize: 16 }}>
+    Seleccionar estudiantes
+  </h4>
+  <div
+    style={{
+      fontSize: 12,
+      color: "var(--text-light)",
+      marginBottom: 12,
+    }}
+  >
+    Selecciona a qué estudiantes enviar esta evaluación
+  </div>
 
-                if (materialSection && selectedCourse?.sections) {
-                  // Find the section and get its students
-                  const section = selectedCourse.sections.find(
-                    (s: any) => s.code === materialSection
-                  );
-                  if (section && section.students) {
-                    const sectionStudentIds = section.students.map((s: any) =>
-                      String(s._id || s)
-                    );
-                    availableStudents = availableStudents.filter(
-                      (student: any) =>
-                        sectionStudentIds.includes(String(student._id))
-                    );
-                  }
-                }
+  {(() => {
+    // Filter students by material section if available
+    const materialSection = modalMaterial?.sectionCode;
+    let availableStudents = selectedCourse?.students || [];
 
-                if (availableStudents.length === 0) {
-                  return (
-                    <div
-                      style={{
-                        fontSize: 13,
-                        color: "var(--text-light)",
-                        textAlign: "center",
-                        padding: "32px 16px",
-                      }}
-                    >
-                      {materialSection
-                        ? `No hay estudiantes en la sección ${materialSection}`
-                        : "No hay estudiantes inscritos en este curso"}
-                    </div>
-                  );
-                }
+    if (materialSection && selectedCourse?.sections) {
+      // Find the section and get its students
+      const section = selectedCourse.sections.find(
+        (s: any) => s.code === materialSection
+      );
+      if (section && section.students) {
+        const sectionStudentIds = section.students.map((s: any) =>
+          String(s._id || s)
+        );
+        availableStudents = availableStudents.filter(
+          (student: any) =>
+            sectionStudentIds.includes(String(student._id))
+        );
+      }
+    }
 
-                return (
-                  <>
-                    {materialSection && (
-                      <div
-                        style={{
-                          padding: "8px 12px",
-                          backgroundColor: "var(--primary-light, #ffbb00c7)",
-                          borderRadius: 6,
-                          marginBottom: 16,
-                          fontSize: 13,
-                          fontWeight: 500,
-                        }}
-                      >
-                        Sección: {materialSection}
-                      </div>
-                    )}
+    if (availableStudents.length === 0) {
+      return (
+        <div
+          style={{
+            fontSize: 13,
+            color: "var(--text-light)",
+            textAlign: "center",
+            padding: "32px 16px",
+          }}
+        >
+          {materialSection
+            ? `No hay estudiantes en la sección ${materialSection}`
+            : "No hay estudiantes inscritos en este curso"}
+        </div>
+      );
+    }
 
-                    {/* Student list with checkboxes */}
+    return (
+      <>
+        {materialSection && (
+          <div
+            style={{
+              padding: "8px 12px",
+              backgroundColor: "var(--primary-light, #ffbb00c7)",
+              borderRadius: 6,
+              marginBottom: 16,
+              fontSize: 13,
+              fontWeight: 500,
+            }}
+          >
+            Sección: {materialSection}
+          </div>
+        )}
+ {/* Student list with checkboxes */}
                     <div
                       style={{
                         flex: 1,
@@ -5907,3 +6069,10 @@ export default function TeacherPanel() {
     </div>
   );
 }
+
+
+
+
+
+
+

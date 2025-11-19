@@ -21,6 +21,7 @@ const geminiQueue = require("./gemini-queue");
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10mb" })); // Aumentado para soportar objetos grandes (originalAIResult, teacherOverride)
+app.use("/api/export", require("./routes/exportRoutes"));
 
 const MONGO_URI =
   process.env.MONGO_URI ||

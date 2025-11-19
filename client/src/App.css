@@ -28,3 +28,17 @@
 .read-the-docs {
   color: #888;
 }
+.export-btn {
+  padding: 10px 15px;
+  background: #0074d9;
+  color: white;
+  font-size: 14px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.export-btn:hover {
+  background: #005fb8;
+}
