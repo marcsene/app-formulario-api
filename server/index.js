@@ -9,7 +9,6 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 
 const User = require("./models/User");
-const Course = require("./models/Course");
 const AIFeedbackReport = require("./models/AIFeedbackReport");
 const Setting = require("./models/Setting");
 const Audit = require("./models/Audit");
